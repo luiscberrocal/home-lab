@@ -36,3 +36,21 @@ pihole-test ip="192.168.68.106":
     @dig +short @{{ip}} example.com
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
+
+# ---------------------------------------------------------------------------
+# Component versions (each folder has its own .bumpversion.toml and VERSION)
+# ---------------------------------------------------------------------------
+
+components := "media-server nginx-proxy-manager pihole portainer vault"
+
+# Show the current version of every component
+versions:
+    @for c in {{components}}; do printf "%-22s %s\n" "$c" "$(cat $c/VERSION)"; done
+
+# Bump a component's version, commit and tag it (part: major, minor or patch)
+bump component part:
+    bump-my-version bump {{part}} --config-file {{component}}/.bumpversion.toml
+
+# Preview a component's version bump without changing anything
+bump-dry component part:
+    bump-my-version bump {{part}} --config-file {{component}}/.bumpversion.toml --dry-run --allow-dirty
