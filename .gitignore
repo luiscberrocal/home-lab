@@ -172,3 +172,4 @@ portainer/portainer_data/
 # Jellyfin runtime data (config/database) and media library
 # ---------------------------------------------------------------------------
 media-server/jellyfin/
+media-server/arr/

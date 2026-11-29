@@ -1,14 +1,18 @@
-arr_root := "/media/arr"
-puid := "1000"
-pgid := "1000"
+set dotenv-load
+
+arr_root := env("ARR_ROOT", "./arr")
 
 # List available recipes
 default:
     @just --list
 
-# Create the host folders the compose file mounts, owned by PUID:PGID
+# Create .env from .env.example if it doesn't exist yet
+init-env:
+    @if [ -f .env ]; then echo ".env already exists"; else cp .env.example .env && echo "Created .env, edit it before running up"; fi
+
+# Create the host folders the compose file mounts
 init-folders:
-    sudo mkdir -p \
+    mkdir -p \
         {{arr_root}}/radarr/config {{arr_root}}/radarr/movies \
         {{arr_root}}/sonarr/config {{arr_root}}/sonarr/tvseries \
         {{arr_root}}/lidarr/config {{arr_root}}/lidarr/music \
@@ -16,7 +20,6 @@ init-folders:
         {{arr_root}}/bazarr/config \
         {{arr_root}}/qbittorrent/config {{arr_root}}/qbittorrent/downloads \
         {{arr_root}}/jellyfin/config
-    sudo chown -R {{puid}}:{{pgid}} {{arr_root}}
 
 # Start the media server stack in the background
 up:

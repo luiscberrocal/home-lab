@@ -10,13 +10,13 @@ services:
     container_name: radarr
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/radarr/config:/config
-      - /media/arr/radarr/movies:/movies #optional
-      - /media/arr/qbittorrent/downloads:/downloads #optional
+      - ${ARR_ROOT}/radarr/config:/config
+      - ${ARR_ROOT}/radarr/movies:/movies #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
     restart: unless-stopped
 
 ############################
@@ -28,13 +28,13 @@ services:
     container_name: sonarr
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/sonarr/config:/config
-      - /media/arr/sonarr/tvseries:/tv #optional
-      - /media/arr/qbittorrent/downloads:/downloads #optional
+      - ${ARR_ROOT}/sonarr/config:/config
+      - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
     restart: unless-stopped
 
 ############################
@@ -46,11 +46,11 @@ services:
     container_name: prowlarr
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/prowlarr/config:/config
+      - ${ARR_ROOT}/prowlarr/config:/config
     restart: unless-stopped
 
 ############################
@@ -62,13 +62,13 @@ services:
     container_name: bazarr
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/bazarr/config:/config
-      - /media/arr/radarr/movies:/movies #optional
-      - /media/arr/sonarr/tvseries:/tv #optional
+      - ${ARR_ROOT}/bazarr/config:/config
+      - ${ARR_ROOT}/radarr/movies:/movies #optional
+      - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
     restart: unless-stopped
 
 ############################
@@ -80,13 +80,13 @@ services:
     container_name: lidarr
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/lidarr/config:/config
-      - /media/arr/lidarr/music:/music #optional
-      - /media/arr/qbittorrent/downloads:/downloads #optional
+      - ${ARR_ROOT}/lidarr/config:/config
+      - ${ARR_ROOT}/lidarr/music:/music #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
     restart: unless-stopped
 
 ############################
@@ -98,14 +98,14 @@ services:
     container_name: qbittorrent
     network_mode: "service:gluetun"
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
       - WEBUI_PORT=8080
       - TORRENTING_PORT=6881
     volumes:
-      - /media/arr/qbittorrent/config:/config
-      - /media/arr/qbittorrent/downloads:/downloads #optional
+      - ${ARR_ROOT}/qbittorrent/config:/config
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
     restart: unless-stopped
 
 ############################
@@ -116,13 +116,13 @@ services:
     image: lscr.io/linuxserver/jellyfin:latest
     container_name: jellyfin
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
     volumes:
-      - /media/arr/jellyfin/config:/config
-      - /media/arr/sonarr/tvseries:/data/tvshows
-      - /media/arr/radarr/movies:/data/movies
+      - ${ARR_ROOT}/jellyfin/config:/config
+      - ${ARR_ROOT}/sonarr/tvseries:/data/tvshows
+      - ${ARR_ROOT}/radarr/movies:/data/movies
     ports:
       - 8096:8096
       - 8920:8920 #optional
@@ -151,11 +151,11 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     environment:
-      - VPN_SERVICE_PROVIDER=nordvpn
-      - VPN_TYPE=openvpn # or wireguard
-      - OPENVPN_USER=<your vpn user>
-      - OPENVPN_PASSWORD=<your vpn password>
-      - SERVER_COUNTRIES=Netherlands
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER}
+      - VPN_TYPE=${VPN_TYPE}
+      - OPENVPN_USER=${OPENVPN_USER}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES}
     restart: unless-stopped
 
 ############################
