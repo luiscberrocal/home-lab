@@ -1,6 +1,22 @@
+arr_root := "/media/arr"
+puid := "1000"
+pgid := "1000"
+
 # List available recipes
 default:
     @just --list
+
+# Create the host folders the compose file mounts, owned by PUID:PGID
+init-folders:
+    sudo mkdir -p \
+        {{arr_root}}/radarr/config {{arr_root}}/radarr/movies \
+        {{arr_root}}/sonarr/config {{arr_root}}/sonarr/tvseries \
+        {{arr_root}}/lidarr/config {{arr_root}}/lidarr/music \
+        {{arr_root}}/prowlarr/config \
+        {{arr_root}}/bazarr/config \
+        {{arr_root}}/qbittorrent/config {{arr_root}}/qbittorrent/downloads \
+        {{arr_root}}/jellyfin/config
+    sudo chown -R {{puid}}:{{pgid}} {{arr_root}}
 
 # Start the media server stack in the background
 up:
