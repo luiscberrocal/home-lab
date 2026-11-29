@@ -1,0 +1,16 @@
+services:
+  jellyfin:
+    image: jellyfin/jellyfin
+    container_name: jellyfin
+    restart: unless-stopped
+    volumes:
+      - ./jellyfin/jellyfin-config:/config
+      - ./jellyfin/jellyfin/media:/media
+    ports:
+      - 8700:8096          # remapped if 8096 is taken
+    # Hardware acceleration (Intel/AMD). Not available on Docker Desktop for macOS;
+    # uncomment when running on a Linux host with /dev/dri.
+    # devices:
+    #   - /dev/dri:/dev/dri
+    environment:
+      - TZ=America/Panama
