@@ -24,7 +24,7 @@ How it works:
 
 - A domain you own, with DNS hosted at a provider NPM supports for DNS
   challenges (Cloudflare is the most common; DuckDNS also works for free).
-- A Docker host with a static LAN IP (referred to below as `192.168.1.10`).
+- A Docker host with a static LAN IP (`192.168.68.101` in this setup).
 - Ports 80, 443 and 81 free on that host.
 
 ### 1. Start NPM
@@ -35,7 +35,7 @@ cp .env.example .env        # adjust TZ if needed
 docker compose up -d
 ```
 
-Open `http://192.168.1.10:81`, sign in and create the admin account when
+Open `http://192.168.68.101:81`, sign in and create the admin account when
 prompted (older versions use `admin@example.com` / `changeme`).
 
 ### 2. Create a DNS API token
@@ -59,12 +59,12 @@ In NPM: *SSL Certificates → Add SSL Certificate → Let's Encrypt*
 
 Add a wildcard record on your local DNS server:
 
-| Record                | Type | Value          |
-|-----------------------|------|----------------|
-| `*.home.example.com`  | A    | `192.168.1.10` |
+| Record                | Type | Value            |
+|-----------------------|------|------------------|
+| `*.home.example.com`  | A    | `192.168.68.101` |
 
 Pi-hole (v6) only does exact names through the UI. For a wildcard, set
-`misc.dnsmasq_lines` to `address=/home.example.com/192.168.1.10`. You can
+`misc.dnsmasq_lines` to `address=/home.example.com/192.168.68.101`. You can
 also add one Local DNS record per service.
 
 Do **not** create these A records at the public DNS provider. The names
@@ -74,7 +74,7 @@ only need to resolve inside your LAN.
 
 *Hosts → Proxy Hosts → Add Proxy Host*:
 
-- Domain: `npm.home.example.com` → forward to `192.168.1.10`, port `81`
+- Domain: `npm.home.example.com` → forward to `192.168.68.101`, port `81`
   (now you can reach the admin UI over HTTPS)
 - Domain: `<service>.home.example.com` → the service's IP/container and port
 - SSL tab: pick the wildcard certificate, enable **Force SSL** and
