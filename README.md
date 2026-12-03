@@ -142,3 +142,10 @@ when their DHCP lease renews (reconnect Wi-Fi to force it).
 - `pihole/etc-pihole` holds settings and logs and is git-ignored.
 - If Pi-hole is down, devices that only use it lose DNS. Keep the host up,
   or add a second Pi-hole for redundancy.
+
+## Password manager: Vaultwarden
+
+Vaultwarden runs from `vault/docker-compose.yml`, with its data in
+`vault/vw-data/` (git-ignored). Backups go to an encrypted restic
+repository: see [vault/README.md](vault/README.md) for setup, backup
+and restore (`just vault-backup`, `just vault-restore`).
