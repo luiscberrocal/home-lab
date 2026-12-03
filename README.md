@@ -24,7 +24,7 @@ How it works:
 
 - A domain you own, with DNS hosted at a provider NPM supports for DNS
   challenges (Cloudflare is the most common; DuckDNS also works for free).
-- A Docker host with a static LAN IP (referred to below as `192.168.1.10`).
+- A Docker host with a static LAN IP (`192.168.68.101` in this setup).
 - Ports 80, 443 and 81 free on that host.
 
 ### 1. Start NPM
@@ -35,7 +35,7 @@ cp .env.example .env        # adjust TZ if needed
 docker compose up -d
 ```
 
-Open `http://192.168.1.10:81`, sign in and create the admin account when
+Open `http://192.168.68.101:81`, sign in and create the admin account when
 prompted (older versions use `admin@example.com` / `changeme`).
 
 ### 2. Create a DNS API token
@@ -59,12 +59,12 @@ In NPM: *SSL Certificates → Add SSL Certificate → Let's Encrypt*
 
 Add a wildcard record on your local DNS server:
 
-| Record                | Type | Value          |
-|-----------------------|------|----------------|
-| `*.home.example.com`  | A    | `192.168.1.10` |
+| Record                | Type | Value            |
+|-----------------------|------|------------------|
+| `*.home.example.com`  | A    | `192.168.68.101` |
 
 Pi-hole (v6) only does exact names through the UI. For a wildcard, set
-`misc.dnsmasq_lines` to `address=/home.example.com/192.168.1.10`. You can
+`misc.dnsmasq_lines` to `address=/home.example.com/192.168.68.101`. You can
 also add one Local DNS record per service.
 
 Do **not** create these A records at the public DNS provider. The names
@@ -74,7 +74,7 @@ only need to resolve inside your LAN.
 
 *Hosts → Proxy Hosts → Add Proxy Host*:
 
-- Domain: `npm.home.example.com` → forward to `192.168.1.10`, port `81`
+- Domain: `npm.home.example.com` → forward to `192.168.68.101`, port `81`
   (now you can reach the admin UI over HTTPS)
 - Domain: `<service>.home.example.com` → the service's IP/container and port
 - SSL tab: pick the wildcard certificate, enable **Force SSL** and
@@ -91,3 +91,54 @@ Docker network as NPM and forward to its container name instead of an IP.
   database and private keys. They are git-ignored, so back them up
   separately.
 - Keep port 81 reachable only from the LAN.
+
+## Ad blocking: Pi-hole
+
+Pi-hole is a DNS server that answers `0.0.0.0` for ad and tracker domains.
+Every device that uses it as its DNS server gets ads blocked.
+
+### 1. Start Pi-hole
+
+```bash
+cd pihole
+cp .env.example .env   # set PIHOLE_HOST_IP
+just pihole-up
+docker exec -it pihole pihole setpassword   # set the web UI password
+```
+
+- DNS listens on `PIHOLE_HOST_IP:53` only. `systemd-resolved` already uses
+  `127.0.0.53:53` on this host, so a `0.0.0.0:53` binding would clash.
+- The web UI is on `http://<host>:8081/admin` (80/443 belong to NPM).
+- Give the host a **DHCP reservation** on the router. If its IP changes,
+  the container can't bind port 53 and won't start.
+
+### 2. Test it before switching the network
+
+```bash
+just pihole-test                  # or: dig @192.168.68.106 doubleclick.net
+```
+
+`example.com` should return real IPs and `doubleclick.net` should return
+`0.0.0.0`. Then point one device's DNS at the host by hand and browse
+`https://d3ward.github.io/toolz/adblock` or `https://canyoublockit.com`.
+Queries show up live under *Query Log* in the web UI.
+
+### 3. Use it for the whole network
+
+On the router (Deco app: *More → Advanced → DHCP Server*), set the
+**primary DNS** to the Pi-hole host IP. Leave the secondary empty, or
+clients will skip Pi-hole whenever they like. Clients pick up the change
+when their DHCP lease renews (reconnect Wi-Fi to force it).
+
+### Notes
+
+- Change the password with `docker exec -it pihole pihole setpassword` or in
+  the web UI (*Settings → Web interface / API*). It's stored in
+  `pihole/etc-pihole/pihole.toml`, not in `.env`. Don't set
+  `FTLCONF_webserver_api_password` in the compose file: Pi-hole locks any
+  setting that comes from an environment variable, so both of these would fail.
+- Something legitimate broken? Find the domain in *Query Log* and allow it.
+- Add more lists under *Lists*, then run `docker exec pihole pihole -g`.
+- `pihole/etc-pihole` holds settings and logs and is git-ignored.
+- If Pi-hole is down, devices that only use it lose DNS. Keep the host up,
+  or add a second Pi-hole for redundancy.

@@ -1,0 +1,176 @@
+---
+name: arr
+services:
+
+############################
+# RADARR
+############################
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 7878:7878
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/radarr/config:/config
+      - ${ARR_ROOT}/radarr/movies:/movies #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    restart: unless-stopped
+
+############################
+# SONARR
+############################
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 8989:8989
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/sonarr/config:/config
+      - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    restart: unless-stopped
+
+############################
+# PROWLARR
+############################
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 9696:9696
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/prowlarr/config:/config
+    restart: unless-stopped
+
+############################
+# BAZARR
+############################
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 6767:6767
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/bazarr/config:/config
+      - ${ARR_ROOT}/radarr/movies:/movies #optional
+      - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
+    restart: unless-stopped
+
+############################
+# LIDARR
+############################
+
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 8686:8686
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/lidarr/config:/config
+      - ${ARR_ROOT}/lidarr/music:/music #optional
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    restart: unless-stopped
+
+############################
+# QBITTORRENT
+############################
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    # network_mode: "service:gluetun"  # disabled: running without VPN for now
+    ports:  # direct ports while gluetun is disabled
+      - 8080:8080
+      - 6881:6881
+      - 6881:6881/udp
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - WEBUI_PORT=8080
+      - TORRENTING_PORT=6881
+    volumes:
+      - ${ARR_ROOT}/qbittorrent/config:/config
+      - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    restart: unless-stopped
+
+############################
+# JELLYFIN
+############################
+
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${ARR_ROOT}/jellyfin/config:/config
+      - ${ARR_ROOT}/sonarr/tvseries:/data/tvshows
+      - ${ARR_ROOT}/radarr/movies:/data/movies
+    ports:
+      - 8096:8096
+      - 8920:8920 #optional
+      - 7359:7359/udp #optional
+      - 1900:1900/udp #optional
+    restart: unless-stopped
+
+#############################
+## GLUETUN
+#############################
+
+#   gluetun:
+#     image: qmcgaw/gluetun
+#     container_name: gluetun
+#     ports:
+#       - 9696:9696 #prowlarr
+#       - 7878:7878 #radarr
+#       - 8989:8989 #sonarr
+#       - 6767:6767 #bazarr
+#       - 8686:8686 #lidarr
+#       - 8080:8080 #qbittorrent
+#       - 6881:6881 #qbittorrent
+#       - 6881:6881/udp #qbittorrent
+#     cap_add:
+#       - NET_ADMIN
+#     devices:
+#       - /dev/net/tun:/dev/net/tun
+#     environment:
+#       - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER}
+#       - VPN_TYPE=${VPN_TYPE}
+#       - OPENVPN_USER=${OPENVPN_USER}
+#       - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+#       - SERVER_COUNTRIES=${SERVER_COUNTRIES}
+#     restart: unless-stopped
+
+############################

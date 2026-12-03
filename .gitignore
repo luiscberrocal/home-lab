@@ -157,3 +157,19 @@ nginx-proxy-manager/letsencrypt/
 # Vaultwarden runtime data (contains the vault database and private keys)
 # ---------------------------------------------------------------------------
 vault/vw-data/
+
+# ---------------------------------------------------------------------------
+# Pi-hole runtime data (settings, query logs)
+# ---------------------------------------------------------------------------
+pihole/etc-pihole/
+
+# ---------------------------------------------------------------------------
+# Portainer runtime data (contains the database, TLS certs and private keys)
+# ---------------------------------------------------------------------------
+portainer/portainer_data/
+
+# ---------------------------------------------------------------------------
+# Jellyfin runtime data (config/database) and media library
+# ---------------------------------------------------------------------------
+media-server/jellyfin/
+media-server/arr/

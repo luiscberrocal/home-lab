@@ -1,0 +1,10 @@
+[tool.bumpversion]
+current_version = "0.2.0"
+commit = true
+tag = true
+tag_name = "media-server-v{new_version}"
+tag_message = "media-server {new_version}"
+message = "Bump media-server: {current_version} → {new_version}"
+
+[[tool.bumpversion.files]]
+filename = "VERSION"

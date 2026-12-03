@@ -1,0 +1,46 @@
+set dotenv-load
+
+arr_root := env("ARR_ROOT", "./arr")
+
+# List available recipes
+default:
+    @just --list
+
+# Create .env from .env.example if it doesn't exist yet
+init-env:
+    @if [ -f .env ]; then echo ".env already exists"; else cp .env.example .env && echo "Created .env, edit it before running up"; fi
+
+# Create the host folders the compose file mounts
+init-folders:
+    mkdir -p \
+        {{arr_root}}/radarr/config {{arr_root}}/radarr/movies \
+        {{arr_root}}/sonarr/config {{arr_root}}/sonarr/tvseries \
+        {{arr_root}}/lidarr/config {{arr_root}}/lidarr/music \
+        {{arr_root}}/prowlarr/config \
+        {{arr_root}}/bazarr/config \
+        {{arr_root}}/qbittorrent/config {{arr_root}}/qbittorrent/downloads \
+        {{arr_root}}/jellyfin/config
+
+# Start the media server stack in the background
+up:
+    docker compose up -d
+
+# Stop and remove the containers (data is kept)
+down:
+    docker compose down
+
+# Build (or rebuild) service images
+build:
+    docker compose build
+
+# Stop the stack, then start it again
+restart: down up
+
+# Remove this stack's containers, networks and images (volumes are kept)
+prune:
+    docker compose down --rmi all --remove-orphans
+
+# Remove this stack's containers, networks and volumes (bind-mounted folders are kept)
+[confirm("This deletes the media server's Docker volumes. Continue?")]
+down-volumes:
+    docker compose down --volumes --remove-orphans
