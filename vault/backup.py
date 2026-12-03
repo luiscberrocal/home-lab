@@ -16,6 +16,7 @@ backup.py`) so it can read vw-data/ and keep file ownership.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import socket
@@ -33,6 +34,8 @@ from rich.markup import escape
 SCRIPT_DIR = Path(__file__).resolve().parent
 ENV_FILE = SCRIPT_DIR / "backup.env"
 TAG = "vaultwarden"
+# `restic backup --group-by` first appeared in 0.16.0.
+MIN_RESTIC = (0, 16, 0)
 # Everything in vw-data/ that a restore needs, apart from the database.
 EXTRA_ITEMS = (
     "attachments",
@@ -106,6 +109,14 @@ def require_restic_settings() -> None:
         raise BackupError(f"Cannot read RESTIC_PASSWORD_FILE: {password_file}")
     if not shutil.which("restic"):
         raise BackupError("restic is not installed")
+    output = subprocess.run(["restic", "version"], capture_output=True, text=True).stdout
+    found = re.match(r"restic (\d+)\.(\d+)\.(\d+)", output)
+    if found and tuple(map(int, found.groups())) < MIN_RESTIC:
+        need = ".".join(map(str, MIN_RESTIC))
+        raise BackupError(
+            f"restic {'.'.join(found.groups())} is too old; {need} or newer is needed "
+            "(distro packages are often older, see README)"
+        )
 
 
 def restic(*args: str, cwd: Path | None = None) -> None:
@@ -192,8 +203,14 @@ def run_backup(do_init: bool, do_check: bool, do_prune: bool) -> None:
             log(f"Added {', '.join(copied)}")
 
         if do_init:
-            log(f"Initialising restic repository {repository}")
-            restic("init")
+            exists = subprocess.run(
+                ["restic", "cat", "config"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ).returncode == 0
+            if exists:
+                log(f"Repository {repository} already exists, skipping init")
+            else:
+                log(f"Initialising restic repository {repository}")
+                restic("init")
 
         log(f"Backing up to {repository}")
         # Back up from inside the staging dir so files sit at the snapshot root.
