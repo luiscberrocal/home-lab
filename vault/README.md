@@ -47,10 +47,20 @@ scripts run as root.
 
 ### 1. Install the tools
 
+`backup.py` needs **restic 0.16 or newer** (check with `restic version`).
+Homebrew is current, but distro packages are often older: Ubuntu / Pop!_OS
+22.04 ship 0.12. On those, install the official binary instead:
+
 ```bash
-sudo apt install restic             # macOS: brew install restic
+# macOS: brew install restic
+ver=$(curl -s https://api.github.com/repos/restic/restic/releases/latest | grep -oP '"tag_name": "v\K[^"]+')
+curl -L "https://github.com/restic/restic/releases/download/v${ver}/restic_${ver}_linux_amd64.bz2" | bunzip2 > /tmp/restic
+sudo install -m 755 /tmp/restic /usr/local/bin/restic && rm /tmp/restic
+sudo apt remove restic              # if the old package is installed
 curl -LsSf https://astral.sh/uv/install.sh | sh   # uv, if not installed yet
 ```
+
+Later, `sudo restic self-update` keeps it up to date.
 
 ### 2. Create the repository password
 
