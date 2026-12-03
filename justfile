@@ -37,6 +37,14 @@ pihole-test ip="192.168.68.106":
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
 
+# Back up Vaultwarden to restic (flags: --init, --check, --no-prune)
+vault-backup *flags:
+    uv run -q --script vault/backup.py {{flags}}
+
+# Restore Vaultwarden from restic (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
+vault-restore *flags:
+    uv run -q --script vault/restore.py {{flags}}
+
 # ---------------------------------------------------------------------------
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
