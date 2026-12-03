@@ -37,6 +37,10 @@ pihole-test ip="192.168.68.106":
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
 
+# Back up Vaultwarden to restic (flags: --init, --check, --no-prune)
+vault-backup *flags:
+    ./vault/backup.sh {{flags}}
+
 # ---------------------------------------------------------------------------
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
