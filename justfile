@@ -39,11 +39,11 @@ pihole-test ip="192.168.68.106":
 
 # Back up Vaultwarden to restic (flags: --init, --check, --no-prune)
 vault-backup *flags:
-    ./vault/backup.sh {{flags}}
+    uv run -q --script vault/backup.py {{flags}}
 
 # Restore Vaultwarden from restic (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
 vault-restore *flags:
-    ./vault/restore.sh {{flags}}
+    uv run -q --script vault/restore.py {{flags}}
 
 # ---------------------------------------------------------------------------
 # Component versions (each folder has its own .bumpversion.toml and VERSION)

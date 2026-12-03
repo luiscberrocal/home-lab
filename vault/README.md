@@ -1,13 +1,19 @@
 # Vaultwarden backup and restore
 
-Vaultwarden keeps everything in `vw-data/` (git-ignored). `backup.sh` saves
-it to an encrypted [restic](https://restic.net/) repository and `restore.sh`
+Vaultwarden keeps everything in `vw-data/` (git-ignored). `backup.py` saves
+it to an encrypted [restic](https://restic.net/) repository and `restore.py`
 brings it back. Both read their settings from `backup.env`.
+
+They are [uv](https://docs.astral.sh/uv/) scripts: the dependencies (click
+and rich) are declared inside each file, and `uv run --script` installs them
+in a cached environment on the first run. Run them with
+`just vault-backup` / `just vault-restore`, or directly, e.g.
+`./backup.py --help`.
 
 | File | Purpose |
 |---|---|
-| `backup.sh` | Takes a consistent copy of the data and saves a restic snapshot |
-| `restore.sh` | Restores a snapshot to a test folder, or over the live data |
+| `backup.py` | Takes a consistent copy of the data and saves a restic snapshot |
+| `restore.py` | Restores a snapshot to a test folder, or over the live data |
 | `backup.env.example` | Settings template; copy to `backup.env` (git-ignored) |
 
 ## What gets backed up
@@ -21,10 +27,10 @@ brings it back. Both read their settings from `backup.env`.
 
 `icon_cache/` is skipped; Vaultwarden rebuilds it.
 
-The database is copied with `sqlite3 .backup`, which is safe while
-Vaultwarden is running, and the copy must pass `PRAGMA integrity_check`
-before it is saved. If `sqlite3` is not installed, the script stops the
-container for a few seconds to copy the files instead.
+The database is copied with SQLite's online backup API (Python's built-in
+`sqlite3` module), which is safe while Vaultwarden is running, and the copy
+must pass `PRAGMA integrity_check` before it is saved. Nothing has to be
+stopped.
 
 restic encrypts everything before it leaves the host, so the storage provider
 only sees encrypted data.
@@ -32,12 +38,18 @@ only sees encrypted data.
 ## Setup
 
 Run these on the Docker host. `vw-data/` is owned by root on Linux, so the
-scripts run with `sudo`.
+scripts run as root.
+
+> `sudo` resets `PATH`, so it usually can't find `just` or `uv` when they
+> live in your home folder (`~/.local/bin`). Keep your `PATH` with
+> `sudo env "PATH=$PATH" just vault-backup`, or give the full paths. The
+> examples below write `sudo just ...` for short.
 
 ### 1. Install the tools
 
 ```bash
-sudo apt install restic sqlite3     # macOS: brew install restic
+sudo apt install restic             # macOS: brew install restic
+curl -LsSf https://astral.sh/uv/install.sh | sh   # uv, if not installed yet
 ```
 
 ### 2. Create the repository password
@@ -105,10 +117,12 @@ sudo just vault-backup --init --check    # creates the repository, backs up, ver
 
 ### 5. Schedule it
 
-Add a daily job with `sudo crontab -e`:
+Add a daily job with `sudo crontab -e`. cron's `PATH` is only
+`/usr/bin:/bin`, so give the full path to uv (`which uv` shows it) and make
+sure restic is in that `PATH` too:
 
 ```cron
-30 3 * * * /path/to/home-lab/vault/backup.sh >> /var/log/vw-backup.log 2>&1
+30 3 * * * /home/you/.local/bin/uv run -q --script /path/to/home-lab/vault/backup.py >> /var/log/vw-backup.log 2>&1
 ```
 
 Once a month, add `--check` to verify the repository.
@@ -173,8 +187,9 @@ copy or to undo the restore.
 
 ### Restore on a new server
 
-1. Clone this repo and install restic (plus rclone for Google Drive; run
-   `rclone config` again to sign in to Google).
+1. Clone this repo and install restic and uv (plus rclone for Google Drive;
+   run `rclone config` again to sign in to Google). The first run needs
+   internet access so uv can download click and rich (and Python if needed).
 2. Recreate `backup.env` and the password file from your offline copy.
 3. Run `sudo just vault-restore --in-place --yes`. Snapshots are not filtered
    by host, so a backup from the old server is found.
