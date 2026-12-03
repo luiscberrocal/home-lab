@@ -157,6 +157,8 @@ nginx-proxy-manager/letsencrypt/
 # Vaultwarden runtime data (contains the vault database and private keys)
 # ---------------------------------------------------------------------------
 vault/vw-data/
+# Backup settings (restic repository and cloud credentials)
+vault/backup.env
 
 # ---------------------------------------------------------------------------
 # Pi-hole runtime data (settings, query logs)
