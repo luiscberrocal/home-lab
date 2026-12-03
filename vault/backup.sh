@@ -106,13 +106,15 @@ if $do_init; then
 fi
 
 log "Backing up to $RESTIC_REPOSITORY"
-# Back up from inside the staging dir so every snapshot has the same paths,
-# whatever random name mktemp chose.
-(cd "$staging" && restic backup --host "$BACKUP_HOST" --tag vaultwarden .)
+# Back up from inside the staging dir so files sit at the snapshot root.
+# The staging dir has a random name, so group snapshots by host and tag (not
+# the default host,paths); otherwise every snapshot is its own group, restic
+# never finds a parent and the retention policy never removes anything.
+(cd "$staging" && restic backup --host "$BACKUP_HOST" --tag vaultwarden --group-by host,tags .)
 
 if $do_prune; then
   log "Applying retention: ${KEEP_DAILY} daily, ${KEEP_WEEKLY} weekly, ${KEEP_MONTHLY} monthly"
-  restic forget --host "$BACKUP_HOST" --tag vaultwarden \
+  restic forget --host "$BACKUP_HOST" --tag vaultwarden --group-by host,tags \
     --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
     --prune
 fi
