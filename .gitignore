@@ -157,6 +157,10 @@ nginx-proxy-manager/letsencrypt/
 # Vaultwarden runtime data (contains the vault database and private keys)
 # ---------------------------------------------------------------------------
 vault/vw-data/
+# Restored copies made by vault/restore.sh
+vault/vw-restore/
+vault/vw-data.pre-restore-*/
+vault/.vw-restore.*/
 # Backup settings (restic repository and cloud credentials)
 vault/backup.env
 
