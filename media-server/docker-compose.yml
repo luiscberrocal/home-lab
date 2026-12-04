@@ -9,9 +9,11 @@ services:
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 7878:7878
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -29,9 +31,11 @@ services:
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 8989:8989
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -49,9 +53,11 @@ services:
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 9696:9696
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -67,9 +73,11 @@ services:
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 6767:6767
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -87,9 +95,11 @@ services:
   lidarr:
     image: lscr.io/linuxserver/lidarr:latest
     container_name: lidarr
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 8686:8686
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -107,11 +117,11 @@ services:
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
-    # network_mode: "service:gluetun"  # disabled: running without VPN for now
-    ports:  # direct ports while gluetun is disabled
-      - 8080:8080
-      - 6881:6881
-      - 6881:6881/udp
+    network_mode: "service:gluetun"  # traffic goes through the VPN; ports are published on gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -149,28 +159,35 @@ services:
 ## GLUETUN
 #############################
 
-#   gluetun:
-#     image: qmcgaw/gluetun
-#     container_name: gluetun
-#     ports:
-#       - 9696:9696 #prowlarr
-#       - 7878:7878 #radarr
-#       - 8989:8989 #sonarr
-#       - 6767:6767 #bazarr
-#       - 8686:8686 #lidarr
-#       - 8080:8080 #qbittorrent
-#       - 6881:6881 #qbittorrent
-#       - 6881:6881/udp #qbittorrent
-#     cap_add:
-#       - NET_ADMIN
-#     devices:
-#       - /dev/net/tun:/dev/net/tun
-#     environment:
-#       - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER}
-#       - VPN_TYPE=${VPN_TYPE}
-#       - OPENVPN_USER=${OPENVPN_USER}
-#       - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
-#       - SERVER_COUNTRIES=${SERVER_COUNTRIES}
-#     restart: unless-stopped
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: gluetun
+    ports:
+      - 9696:9696 #prowlarr
+      - 7878:7878 #radarr
+      - 8989:8989 #sonarr
+      - 6767:6767 #bazarr
+      - 8686:8686 #lidarr
+      - 8080:8080 #qbittorrent
+      - 6881:6881 #qbittorrent
+      - 6881:6881/udp #qbittorrent
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - TZ=${TZ}
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER}
+      - VPN_TYPE=${VPN_TYPE:-openvpn}
+      # OpenVPN
+      - OPENVPN_USER=${OPENVPN_USER:-}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-}
+      # WireGuard (only used when VPN_TYPE=wireguard)
+      #- WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      #- WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES}
+    volumes:
+      - ${ARR_ROOT}/gluetun:/gluetun
+    restart: unless-stopped
 
 ############################

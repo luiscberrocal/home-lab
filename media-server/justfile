@@ -19,7 +19,8 @@ init-folders:
         {{arr_root}}/prowlarr/config \
         {{arr_root}}/bazarr/config \
         {{arr_root}}/qbittorrent/config {{arr_root}}/qbittorrent/downloads \
-        {{arr_root}}/jellyfin/config
+        {{arr_root}}/jellyfin/config \
+        {{arr_root}}/gluetun
 
 # Start the media server stack in the background
 up:
@@ -32,6 +33,14 @@ down:
 # Build (or rebuild) service images
 build:
     docker compose build
+
+# Show the public IP the VPN'd services use (should be the VPN server, not your ISP)
+vpn-ip:
+    docker exec gluetun wget -qO- https://ipinfo.io
+
+# Follow gluetun's logs
+vpn-logs:
+    docker compose logs -f gluetun
 
 # Stop the stack, then start it again
 restart: down up
