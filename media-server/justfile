@@ -36,7 +36,7 @@ build:
 
 # Show the public IP the VPN'd services use (should be the VPN server, not your ISP)
 vpn-ip:
-    docker exec gluetun wget -qO- https://ipinfo.io
+    docker exec gluetun wget -qO- https://ifconfig.co/json
 
 # Follow gluetun's logs
 vpn-logs:

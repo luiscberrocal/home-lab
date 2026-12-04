@@ -36,6 +36,54 @@ The VPN'd services share gluetun's network namespace, so they reach each other a
 If gluetun stops, they lose network access (a kill switch); compose restarts them when gluetun comes back.
 Jellyfin stays outside the VPN on the `arr` compose network so it can stream on the LAN.
 
+## VPN troubleshooting
+
+### Check that the VPN is working
+
+1. **Compare the public IPs.** Run these two commands; the IPs must be different.
+
+   ```sh
+   curl -s https://ifconfig.co/json   # on the host: your ISP's IP
+   just vpn-ip                        # through gluetun: should be the VPN server's IP
+   ```
+
+   `just vpn-ip` should show a country that matches `SERVER_COUNTRIES` and a network (`asn_org`) that belongs to your VPN provider.
+
+2. **Check from inside an app.** The VPN'd apps use gluetun's network, so they should report the same IP as `just vpn-ip`:
+
+   ```sh
+   docker exec qbittorrent curl -s https://ifconfig.co/json
+   ```
+
+3. **Read gluetun's logs** with `just vpn-logs`. A working connection logs:
+
+   - `Initialization Sequence Completed` (OpenVPN), and
+   - `Public IP address is x.x.x.x (<country>, ...)`.
+
+   `docker ps` should also show gluetun as `healthy`.
+
+4. **Test the kill switch.** With gluetun stopped, the apps must not reach the internet at all:
+
+   ```sh
+   docker stop gluetun
+   docker exec qbittorrent curl -s --max-time 5 https://ifconfig.co   # must fail, never print your ISP IP
+   docker start gluetun
+   ```
+
+   If the apps don't get their network back after gluetun starts, run `just restart`.
+
+5. **Check what torrent peers see (optional).** Open [ipleak.net](https://ipleak.net), add its *Torrent Address detection* magnet link in qBittorrent (http://localhost:8080) and confirm the page shows the VPN IP.
+
+### Common problems
+
+| Symptom | Cause and fix |
+|---|---|
+| `just` fails with `failed to load environment file ... Error parsing line` | A value in `.env` has spaces. Quote it: `SERVER_COUNTRIES="United States"`. |
+| `just vpn-ip` fails with `exit code 8` | `wget` got an HTTP error. IP lookup services such as ipinfo.io often answer `429 Too Many Requests` to shared VPN IPs. Run `docker exec gluetun wget -S -O- https://ifconfig.co/json` to see the status, or try another service. |
+| gluetun keeps restarting or stays `unhealthy` | Check `just vpn-logs` for auth errors. Check `VPN_SERVICE_PROVIDER`, `OPENVPN_USER` and `OPENVPN_PASSWORD` in `.env`: many providers want the dedicated OpenVPN/service credentials, not your account login. |
+| `Network unreachable` lines while connecting | Normal while gluetun sets up its routes. Ignore them if `Initialization Sequence Completed` follows. |
+| App web UIs don't load | The ports are published on gluetun, so the UIs are down whenever gluetun is down. Fix gluetun first, then `just restart`. |
+
 ### Further reading
 
 - [TRaSH Guides](https://trash-guides.info/): recommended quality profiles, naming schemes and folder layout for the *arr apps.
