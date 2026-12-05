@@ -1,0 +1,16 @@
+# Vaultwarden recipes. From the repo root: `just vault <recipe>`;
+# from this folder: `just <recipe>`. Recipes run in this folder.
+
+# List available recipes
+default:
+    @just --list
+
+# Back up Vaultwarden to restic as root (flags: --init, --check, --no-prune)
+# Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv and restic.
+backup *flags:
+    sudo env "PATH=$PATH" uv run -q --script backup.py {{flags}}
+
+# Restore Vaultwarden from restic as root (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
+# Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv.
+restore *flags:
+    sudo env "PATH=$PATH" uv run -q --script restore.py {{flags}}

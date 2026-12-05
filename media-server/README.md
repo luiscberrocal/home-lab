@@ -25,7 +25,7 @@ Config and media for each one live under `${ARR_ROOT}/<service>`.
 
 ### Suggested setup order
 
-0. **Gluetun**: fill the VPN settings in `.env`, run `just up`, then `just vpn-ip` and check the IP belongs to the VPN, not your ISP.
+0. **Gluetun**: fill the VPN settings in `.env` (see [VPN setup](#vpn-setup)), run `just up`, then `just vpn-ip` and check the IP belongs to the VPN, not your ISP.
 1. **qBittorrent**: log in to the Web UI (the LinuxServer image prints a temporary admin password in `docker logs qbittorrent`), change the password and set the save path to `/downloads`.
 2. **Radarr / Sonarr / Lidarr**: add qBittorrent as the download client (host `localhost`, port `8080`) and set the root folders (`/movies`, `/tv`, `/music`).
 3. **Prowlarr**: add your indexers, then add Radarr, Sonarr and Lidarr under *Settings → Apps* (Prowlarr server `http://localhost:9696`; app servers `http://localhost:7878`, `:8989`, `:8686`) using each app's API key.
@@ -35,6 +35,88 @@ Config and media for each one live under `${ARR_ROOT}/<service>`.
 The VPN'd services share gluetun's network namespace, so they reach each other at `localhost:<port>`, not by container name.
 If gluetun stops, they lose network access (a kill switch); compose restarts them when gluetun comes back.
 Jellyfin stays outside the VPN on the `arr` compose network so it can stream on the LAN.
+
+## Image versions
+
+Every image in `docker-compose.yml` is pinned to an exact stable release, never `latest`.
+Pinned on 2026-12-05. Check the links below every so often and bump the tag by hand.
+
+| Service | Pinned image | Where to check for a new stable version |
+|---|---|---|
+| Radarr | `lscr.io/linuxserver/radarr:7.0.3.10918-ls329` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/radarr/tags) · [Radarr releases](https://github.com/Radarr/Radarr/releases) |
+| Sonarr | `lscr.io/linuxserver/sonarr:4.0.20.3014-ls8` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/sonarr/tags) · [Sonarr releases](https://github.com/Sonarr/Sonarr/releases) |
+| Prowlarr | `lscr.io/linuxserver/prowlarr:3.1.0.5799-ls171` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/prowlarr/tags) · [Prowlarr releases](https://github.com/Prowlarr/Prowlarr/releases) |
+| Bazarr | `lscr.io/linuxserver/bazarr:v1.6.2-ls375` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/bazarr/tags) · [Bazarr releases](https://github.com/morpheus65535/bazarr/releases) |
+| Lidarr | `lscr.io/linuxserver/lidarr:3.1.6.5079-ls51` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/lidarr/tags) · [Lidarr releases](https://github.com/Lidarr/Lidarr/releases) |
+| qBittorrent | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/qbittorrent/tags) · [qBittorrent news](https://www.qbittorrent.org/news) |
+| Jellyfin | `lscr.io/linuxserver/jellyfin:12.4ubu2604-ls62` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/jellyfin/tags) · [Jellyfin releases](https://github.com/jellyfin/jellyfin/releases) |
+| Gluetun | `qmcgaw/gluetun:v3.41.3` | [Docker Hub tags](https://hub.docker.com/r/qmcgaw/gluetun/tags) · [Gluetun releases](https://github.com/qdm12/gluetun/releases) |
+
+How to choose the tag:
+
+- **LinuxServer images**: use the full `<app version>-ls<build>` tag. It is the tag that shares a digest with `latest` on Docker Hub.
+  Skip tags containing `develop`, `nightly`, `development`, `beta` or `libtorrentv1`, and skip the `amd64-` / `arm64v8-` prefixes.
+- **Gluetun**: use the newest `vX.Y.Z` release on GitHub that is not marked *Pre-release*. Skip `-rc` tags and `latest`, which is built from the main branch.
+
+To upgrade, change the tag in `docker-compose.yml`, then run `docker compose pull && docker compose up -d`.
+Read the release notes first, because a major version bump can migrate the config database.
+
+## VPN setup
+
+Gluetun supports two tunnel types, selected with `VPN_TYPE` in `.env`:
+
+| `VPN_TYPE` | When to use | Settings it reads |
+|---|---|---|
+| `wireguard` (default) | Recommended. Reconnects faster and avoids the OpenVPN `--ping-restart` drops that knock the indexers offline. | `WIREGUARD_PRIVATE_KEY`, `WIREGUARD_ADDRESSES` (optional for ProtonVPN) |
+| `openvpn` | Fallback if WireGuard doesn't work with your provider or network. | `OPENVPN_USER`, `OPENVPN_PASSWORD` |
+
+`VPN_SERVICE_PROVIDER` and `SERVER_COUNTRIES` apply to both. Gluetun ignores the settings of the type you're not using, so you can keep both sets filled in `.env` and switch by changing only `VPN_TYPE`.
+
+### Set up WireGuard (ProtonVPN)
+
+1. Sign in at [account.protonvpn.com](https://account.protonvpn.com) and open **Downloads → WireGuard configuration**.
+2. Give the key a name (e.g. `home-lab-gluetun`), choose platform **GNU/Linux** or **Router**, and pick any server; gluetun chooses its own server from `SERVER_COUNTRIES`. Leave **NAT-PMP (port forwarding)** off unless you plan to configure it in gluetun.
+3. Click **Create** and copy the `PrivateKey` value from the `[Interface]` section. Proton shows it only once, so save the config file somewhere safe.
+4. Set these in `.env`:
+
+   ```sh
+   VPN_SERVICE_PROVIDER=protonvpn
+   VPN_TYPE=wireguard
+   WIREGUARD_PRIVATE_KEY=<PrivateKey from the config>
+   # Optional for ProtonVPN, which defaults to 10.2.0.2/32. Other providers: the Address line from the config
+   WIREGUARD_ADDRESSES=
+   SERVER_COUNTRIES="United States"
+   ```
+
+5. Recreate the stack and check the tunnel:
+
+   ```sh
+   just restart
+   just vpn-logs   # look for "Wireguard setup is complete" and "Public IP address is ..."
+   just vpn-ip     # must be a ProtonVPN IP, not your ISP's
+   ```
+
+For other providers, follow the provider's page in the [gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers): most need both `WIREGUARD_PRIVATE_KEY` and `WIREGUARD_ADDRESSES`, and some don't support WireGuard through gluetun at all.
+
+### Switch back to OpenVPN
+
+1. Make sure `.env` has the OpenVPN credentials. For ProtonVPN these are the **OpenVPN / IKEv2 username and password** from *Account → OpenVPN / IKEv2 username*, not your Proton login:
+
+   ```sh
+   VPN_TYPE=openvpn
+   OPENVPN_USER=<OpenVPN username>
+   OPENVPN_PASSWORD=<OpenVPN password>
+   ```
+
+   You can leave `WIREGUARD_PRIVATE_KEY` in place; it is ignored while `VPN_TYPE=openvpn`.
+
+2. Run `just restart`, then check with `just vpn-logs` (look for `Initialization Sequence Completed`) and `just vpn-ip`.
+
+To return to WireGuard, set `VPN_TYPE=wireguard` and run `just restart` again.
+
+### After switching
+
+The apps share gluetun's network, so `just restart` (not only restarting gluetun) makes sure they all reconnect. If a VPN outage disabled the indexers, run *Test All Indexers* in Prowlarr (*Indexers* page) to re-enable them, then search the missing movies or episodes again in Radarr/Sonarr.
 
 ## VPN troubleshooting
 
@@ -80,7 +162,8 @@ Jellyfin stays outside the VPN on the `arr` compose network so it can stream on 
 |---|---|
 | `just` fails with `failed to load environment file ... Error parsing line` | A value in `.env` has spaces. Quote it: `SERVER_COUNTRIES="United States"`. |
 | `just vpn-ip` fails with `exit code 8` | `wget` got an HTTP error. IP lookup services such as ipinfo.io often answer `429 Too Many Requests` to shared VPN IPs. Run `docker exec gluetun wget -S -O- https://ifconfig.co/json` to see the status, or try another service. |
-| gluetun keeps restarting or stays `unhealthy` | Check `just vpn-logs` for auth errors. Check `VPN_SERVICE_PROVIDER`, `OPENVPN_USER` and `OPENVPN_PASSWORD` in `.env`: many providers want the dedicated OpenVPN/service credentials, not your account login. |
+| gluetun keeps restarting or stays `unhealthy` | Check `just vpn-logs` for auth errors. With WireGuard, check `WIREGUARD_PRIVATE_KEY` (and `WIREGUARD_ADDRESSES` if your provider needs it). With OpenVPN, check `VPN_SERVICE_PROVIDER`, `OPENVPN_USER` and `OPENVPN_PASSWORD` in `.env`: many providers want the dedicated OpenVPN/service credentials, not your account login. |
+| Indexers disabled in Prowlarr/Radarr, logs show `Resource temporarily unavailable` and gluetun logs `Inactivity timeout (--ping-restart)` | The OpenVPN tunnel keeps dropping, DNS fails during each reconnect, and Prowlarr backs off the indexers for hours. Use WireGuard (`VPN_TYPE=wireguard`). To re-enable the indexers right away, run *Test All Indexers* in Prowlarr, then search the missing items again in Radarr/Sonarr. |
 | `Network unreachable` lines while connecting | Normal while gluetun sets up its routes. Ignore them if `Initialization Sequence Completed` follows. |
 | App web UIs don't load | The ports are published on gluetun, so the UIs are down whenever gluetun is down. Fix gluetun first, then `just restart`. |
 
