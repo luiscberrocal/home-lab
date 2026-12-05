@@ -148,4 +148,4 @@ when their DHCP lease renews (reconnect Wi-Fi to force it).
 Vaultwarden runs from `vault/docker-compose.yml`, with its data in
 `vault/vw-data/` (git-ignored). Backups go to an encrypted restic
 repository: see [vault/README.md](vault/README.md) for setup, backup
-and restore (`just vault-backup`, `just vault-restore`).
+and restore (`just vault backup`, `just vault restore`).

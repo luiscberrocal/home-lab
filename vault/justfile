@@ -1,0 +1,14 @@
+# Vaultwarden recipes. From the repo root: `just vault <recipe>`;
+# from this folder: `just <recipe>`. Recipes run in this folder.
+
+# List available recipes
+default:
+    @just --list
+
+# Back up Vaultwarden to restic (flags: --init, --check, --no-prune)
+backup *flags:
+    uv run -q --script backup.py {{flags}}
+
+# Restore Vaultwarden from restic (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
+restore *flags:
+    uv run -q --script restore.py {{flags}}

@@ -7,7 +7,7 @@ brings it back. Both read their settings from `backup.env`.
 They are [uv](https://docs.astral.sh/uv/) scripts: the dependencies (click
 and rich) are declared inside each file, and `uv run --script` installs them
 in a cached environment on the first run. Run them with
-`just vault-backup` / `just vault-restore`, or directly, e.g.
+`just vault backup` / `just vault restore`, or directly, e.g.
 `./backup.py --help`.
 
 | File | Purpose |
@@ -42,7 +42,7 @@ scripts run as root.
 
 > `sudo` resets `PATH`, so it usually can't find `just` or `uv` when they
 > live in your home folder (`~/.local/bin`). Keep your `PATH` with
-> `sudo env "PATH=$PATH" just vault-backup`, or give the full paths. The
+> `sudo env "PATH=$PATH" just vault backup`, or give the full paths. The
 > examples below write `sudo just ...` for short.
 
 ### 1. Install the tools
@@ -120,7 +120,7 @@ The OAuth token lives in `/root/.config/rclone/rclone.conf`. Keep it
 ### 4. First backup
 
 ```bash
-sudo just vault-backup --init --check    # creates the repository, backs up, verifies
+sudo just vault backup --init --check    # creates the repository, backs up, verifies
 ```
 
 `--init` is only for this first run.
@@ -140,9 +140,9 @@ Once a month, add `--check` to verify the repository.
 ## Backing up
 
 ```bash
-sudo just vault-backup               # back up and apply retention
-sudo just vault-backup --check       # also verify the repository
-sudo just vault-backup --no-prune    # back up without deleting old snapshots
+sudo just vault backup               # back up and apply retention
+sudo just vault backup --check       # also verify the repository
+sudo just vault backup --no-prune    # back up without deleting old snapshots
 ```
 
 After each backup, old snapshots are deleted down to 7 daily, 4 weekly and
@@ -154,14 +154,14 @@ also keeps the oldest one.
 ### List snapshots
 
 ```bash
-sudo just vault-restore --list
+sudo just vault restore --list
 ```
 
 ### Test a backup (live data untouched)
 
 ```bash
-sudo just vault-restore                           # latest snapshot → vault/vw-restore/
-sudo just vault-restore --snapshot 2c8206e9 --target /tmp/vw-check
+sudo just vault restore                           # latest snapshot → vault/vw-restore/
+sudo just vault restore --snapshot 2c8206e9 --target /tmp/vw-check
 ```
 
 The script restores into an empty folder, checks the database and prints a
@@ -179,8 +179,8 @@ Do this every few months. A backup that has never been restored might not work.
 ### Replace the live data
 
 ```bash
-sudo just vault-restore --in-place                       # latest snapshot
-sudo just vault-restore --in-place --snapshot 2c8206e9   # a specific one
+sudo just vault restore --in-place                       # latest snapshot
+sudo just vault restore --in-place --snapshot 2c8206e9   # a specific one
 ```
 
 It asks you to type `restore` (or pass `--yes`), then:
@@ -201,7 +201,7 @@ copy or to undo the restore.
    run `rclone config` again to sign in to Google). The first run needs
    internet access so uv can download click and rich (and Python if needed).
 2. Recreate `backup.env` and the password file from your offline copy.
-3. Run `sudo just vault-restore --in-place --yes`. Snapshots are not filtered
+3. Run `sudo just vault restore --in-place --yes`. Snapshots are not filtered
    by host, so a backup from the old server is found.
 4. Create `.env` with `ADMIN_TOKEN` and start Vaultwarden with
    `docker compose up -d`.
