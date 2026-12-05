@@ -40,10 +40,10 @@ only sees encrypted data.
 Run these on the Docker host. `vw-data/` is owned by root on Linux, so the
 scripts run as root.
 
-> `sudo` resets `PATH`, so it usually can't find `just` or `uv` when they
-> live in your home folder (`~/.local/bin`). Keep your `PATH` with
-> `sudo env "PATH=$PATH" just vault backup`, or give the full paths. The
-> examples below write `sudo just ...` for short.
+> Run the `just` recipes **without** `sudo`: the `backup` and `restore`
+> recipes call `sudo` themselves and keep your `PATH`, so root finds `uv`
+> and `restic`. `sudo just ...` fails with `just: command not found`,
+> because `sudo` resets `PATH` and `just` lives in your home folder.
 
 ### 1. Install the tools
 
@@ -120,7 +120,7 @@ The OAuth token lives in `/root/.config/rclone/rclone.conf`. Keep it
 ### 4. First backup
 
 ```bash
-sudo just vault backup --init --check    # creates the repository, backs up, verifies
+just vault backup --init --check    # creates the repository, backs up, verifies
 ```
 
 `--init` is only for this first run.
@@ -128,21 +128,26 @@ sudo just vault backup --init --check    # creates the repository, backs up, ver
 ### 5. Schedule it
 
 Add a daily job with `sudo crontab -e`. cron's `PATH` is only
-`/usr/bin:/bin`, so give the full path to uv (`which uv` shows it) and make
-sure restic is in that `PATH` too:
+`/usr/bin:/bin`, which misses restic in `/usr/local/bin`, so set `PATH` at
+the top of the crontab and give the full path to uv (`which uv` shows it):
 
 ```cron
+PATH=/usr/local/bin:/usr/bin:/bin
 30 3 * * * /home/you/.local/bin/uv run -q --script /path/to/home-lab/vault/backup.py >> /var/log/vw-backup.log 2>&1
 ```
+
+Check that it runs: `sudo crontab -l` lists the job, `journalctl -t CRON |
+grep backup.py` shows cron starting it, and `/var/log/vw-backup.log` holds
+its output.
 
 Once a month, add `--check` to verify the repository.
 
 ## Backing up
 
 ```bash
-sudo just vault backup               # back up and apply retention
-sudo just vault backup --check       # also verify the repository
-sudo just vault backup --no-prune    # back up without deleting old snapshots
+just vault backup               # back up and apply retention
+just vault backup --check       # also verify the repository
+just vault backup --no-prune    # back up without deleting old snapshots
 ```
 
 After each backup, old snapshots are deleted down to 7 daily, 4 weekly and
@@ -154,14 +159,14 @@ also keeps the oldest one.
 ### List snapshots
 
 ```bash
-sudo just vault restore --list
+just vault restore --list
 ```
 
 ### Test a backup (live data untouched)
 
 ```bash
-sudo just vault restore                           # latest snapshot → vault/vw-restore/
-sudo just vault restore --snapshot 2c8206e9 --target /tmp/vw-check
+just vault restore                           # latest snapshot → vault/vw-restore/
+just vault restore --snapshot 2c8206e9 --target /tmp/vw-check
 ```
 
 The script restores into an empty folder, checks the database and prints a
@@ -179,8 +184,8 @@ Do this every few months. A backup that has never been restored might not work.
 ### Replace the live data
 
 ```bash
-sudo just vault restore --in-place                       # latest snapshot
-sudo just vault restore --in-place --snapshot 2c8206e9   # a specific one
+just vault restore --in-place                       # latest snapshot
+just vault restore --in-place --snapshot 2c8206e9   # a specific one
 ```
 
 It asks you to type `restore` (or pass `--yes`), then:
@@ -201,7 +206,7 @@ copy or to undo the restore.
    run `rclone config` again to sign in to Google). The first run needs
    internet access so uv can download click and rich (and Python if needed).
 2. Recreate `backup.env` and the password file from your offline copy.
-3. Run `sudo just vault restore --in-place --yes`. Snapshots are not filtered
+3. Run `just vault restore --in-place --yes`. Snapshots are not filtered
    by host, so a backup from the old server is found.
 4. Create `.env` with `ADMIN_TOKEN` and start Vaultwarden with
    `docker compose up -d`.

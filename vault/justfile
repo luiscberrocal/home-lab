@@ -5,10 +5,12 @@
 default:
     @just --list
 
-# Back up Vaultwarden to restic (flags: --init, --check, --no-prune)
+# Back up Vaultwarden to restic as root (flags: --init, --check, --no-prune)
+# Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv and restic.
 backup *flags:
-    uv run -q --script backup.py {{flags}}
+    sudo env "PATH=$PATH" uv run -q --script backup.py {{flags}}
 
-# Restore Vaultwarden from restic (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
+# Restore Vaultwarden from restic as root (flags: --list, --snapshot ID, --target DIR, --in-place, --yes)
+# Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv.
 restore *flags:
-    uv run -q --script restore.py {{flags}}
+    sudo env "PATH=$PATH" uv run -q --script restore.py {{flags}}
