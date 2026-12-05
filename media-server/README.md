@@ -36,6 +36,31 @@ The VPN'd services share gluetun's network namespace, so they reach each other a
 If gluetun stops, they lose network access (a kill switch); compose restarts them when gluetun comes back.
 Jellyfin stays outside the VPN on the `arr` compose network so it can stream on the LAN.
 
+## Image versions
+
+Every image in `docker-compose.yml` is pinned to an exact stable release, never `latest`.
+Pinned on 2026-12-05. Check the links below every so often and bump the tag by hand.
+
+| Service | Pinned image | Where to check for a new stable version |
+|---|---|---|
+| Radarr | `lscr.io/linuxserver/radarr:7.0.3.10918-ls329` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/radarr/tags) · [Radarr releases](https://github.com/Radarr/Radarr/releases) |
+| Sonarr | `lscr.io/linuxserver/sonarr:4.0.20.3014-ls8` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/sonarr/tags) · [Sonarr releases](https://github.com/Sonarr/Sonarr/releases) |
+| Prowlarr | `lscr.io/linuxserver/prowlarr:3.1.0.5799-ls171` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/prowlarr/tags) · [Prowlarr releases](https://github.com/Prowlarr/Prowlarr/releases) |
+| Bazarr | `lscr.io/linuxserver/bazarr:v1.6.2-ls375` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/bazarr/tags) · [Bazarr releases](https://github.com/morpheus65535/bazarr/releases) |
+| Lidarr | `lscr.io/linuxserver/lidarr:3.1.6.5079-ls51` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/lidarr/tags) · [Lidarr releases](https://github.com/Lidarr/Lidarr/releases) |
+| qBittorrent | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/qbittorrent/tags) · [qBittorrent news](https://www.qbittorrent.org/news) |
+| Jellyfin | `lscr.io/linuxserver/jellyfin:12.4ubu2604-ls62` | [Docker Hub tags](https://hub.docker.com/r/linuxserver/jellyfin/tags) · [Jellyfin releases](https://github.com/jellyfin/jellyfin/releases) |
+| Gluetun | `qmcgaw/gluetun:v3.41.3` | [Docker Hub tags](https://hub.docker.com/r/qmcgaw/gluetun/tags) · [Gluetun releases](https://github.com/qdm12/gluetun/releases) |
+
+How to choose the tag:
+
+- **LinuxServer images**: use the full `<app version>-ls<build>` tag. It is the tag that shares a digest with `latest` on Docker Hub.
+  Skip tags containing `develop`, `nightly`, `development`, `beta` or `libtorrentv1`, and skip the `amd64-` / `arm64v8-` prefixes.
+- **Gluetun**: use the newest `vX.Y.Z` release on GitHub that is not marked *Pre-release*. Skip `-rc` tags and `latest`, which is built from the main branch.
+
+To upgrade, change the tag in `docker-compose.yml`, then run `docker compose pull && docker compose up -d`.
+Read the release notes first, because a major version bump can migrate the config database.
+
 ## VPN setup
 
 Gluetun supports two tunnel types, selected with `VPN_TYPE` in `.env`:
