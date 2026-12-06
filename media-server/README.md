@@ -23,6 +23,22 @@ Config and media for each one live under `${ARR_ROOT}/<service>`.
 | **Jellyfin** | Media server to stream the library | 8096 | [Jellyfin docs](https://jellyfin.org/docs/) · [Quick start](https://jellyfin.org/docs/general/quick-start) | [linuxserver/jellyfin](https://docs.linuxserver.io/images/docker-jellyfin/) |
 | **Gluetun** | VPN client; Prowlarr, Radarr, Sonarr, Lidarr, Bazarr and qBittorrent run inside its network | publishes the ports above | [Gluetun wiki](https://github.com/qdm12/gluetun-wiki) | [qmcgaw/gluetun](https://github.com/qdm12/gluetun) |
 
+### Service URLs
+
+Open these from the Docker host. From another machine on the LAN, replace `localhost` with the host's IP or hostname.
+
+| Service | URL |
+|---|---|
+| Prowlarr | http://localhost:9696 |
+| Radarr | http://localhost:7878 |
+| Sonarr | http://localhost:8989 |
+| Lidarr | http://localhost:8686 |
+| Bazarr | http://localhost:6767 |
+| qBittorrent | http://localhost:8080 |
+| Jellyfin | http://localhost:8096 (HTTPS: https://localhost:8920, once HTTPS is turned on in Jellyfin) |
+
+Gluetun has no web UI. Check it with `just vpn-ip` and `just vpn-logs`.
+
 ### Suggested setup order
 
 0. **Gluetun**: fill the VPN settings in `.env` (see [VPN setup](#vpn-setup)), run `just up`, then `just vpn-ip` and check the IP belongs to the VPN, not your ISP.
