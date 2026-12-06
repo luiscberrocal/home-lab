@@ -42,10 +42,11 @@ Add these lines (change the uv path and repo path to yours):
 PATH=/usr/local/bin:/usr/bin:/bin
 
 # Vaultwarden: back up every day at 03:00 and apply retention
-0 3 * * * flock -n /run/vw-backup.lock /home/you/.local/bin/uv run -q --script /path/to/home-lab/vault/backup.py >> /var/log/vw-backup.log 2>&1
+0 8 * * * flock -n /run/vw-backup.lock /home/luiscberrocal/.local/bin/uv run -q --script /home/luiscberrocal/PycharmProjects/home-lab/vault/backup.py >> /var/log/vw-backup.log 2>&1
 
 # Vaultwarden: verify the repository on the 1st of each month at 04:00
-0 4 1 * * flock -w 3600 /run/vw-backup.lock /home/you/.local/bin/uv run -q --script /path/to/home-lab/vault/backup.py --no-prune --check >> /var/log/vw-backup.log 2>&1
+0 4 1 * * flock -w 3600 /run/vw-backup.lock /home/luiscberrocal/.local/bin/uv run -q --script /home/luiscberrocal/PycharmProjects/home-lab/vault/backup.py --no-prune --check >> /var/log/vw-backup.log 2>&1
+
 ```
 
 What each part does:
