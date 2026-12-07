@@ -6,10 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Configuration for a single-host Docker home lab. Each top-level folder is one
 independent Docker Compose stack ("component"): `nginx-proxy-manager`,
-`pihole`, `portainer`, `vault` (Vaultwarden) and `media-server` (*arr apps +
-Jellyfin behind a Gluetun VPN). There is no application build, test suite or
-linter. `docs/homelab-design.html` is a standalone page describing the
-planned network (VLANs, Tailscale, NAS, build order), not the current state.
+`pihole`, `portainer`, `homarr` (dashboard), `vault` (Vaultwarden) and
+`media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
+application build, test suite or linter. `docs/homelab-design.html` is a
+standalone page describing the planned network (VLANs, Tailscale, NAS, build
+order), not the current state.
 
 ## Commands
 
@@ -21,6 +22,7 @@ just                                  # list root recipes
 just npm-up                           # also npm-down, npm-logs (Nginx Proxy Manager)
 just pihole-up                        # also pihole-down, pihole-logs
 just pihole-test [ip]                 # dig: example.com resolves, doubleclick.net -> 0.0.0.0
+just homarr-up                        # also homarr-down, homarr-logs
 just vault backup [--init --check --no-prune]
 just vault restore [--list --snapshot ID --target DIR --in-place --yes]
 just versions                         # VERSION of every component
@@ -38,7 +40,8 @@ uv run -q --script vault/backup.py --help                   # smoke-test a vault
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
-  pihole fails without `PIHOLE_HOST_IP`; the others only warn.
+  pihole fails without `PIHOLE_HOST_IP` and homarr without
+  `SECRET_ENCRYPTION_KEY`; the others only warn.
 - A `COMPOSE_FILE` exported in the shell overrides each folder's
   `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
   ... no such file`). Prefix compose and `just` commands with
@@ -52,9 +55,10 @@ uv run -q --script vault/backup.py --help                   # smoke-test a vault
   `.env.example` (copied to a git-ignored `.env`), its own `VERSION` and
   `.bumpversion.toml`, and bind-mounted runtime data inside the folder
   (`data/`, `letsencrypt/`, `etc-pihole/`, `vw-data/`, `portainer_data/`,
-  `arr/`). That data is git-ignored in its own `.gitignore` section; a new
-  stack needs one too, because these folders hold databases and private keys.
-- The root `justfile` drives NPM and Pi-hole with
+  `appdata/`, `arr/`). That data is git-ignored in its own `.gitignore`
+  section; a new stack needs one too, because these folders hold databases
+  and private keys.
+- The root `justfile` drives NPM, Pi-hole and Homarr with
   `docker compose --project-directory <dir>`, loads `vault/justfile` as a
   module (`mod vault`, recipes run inside `vault/`), and lists components in
   `components := ...`. Add a new component to that list so `versions` sees it.
@@ -77,6 +81,7 @@ Everything shares one host, so check for clashes before publishing a port:
 | nginx-proxy-manager | 80, 443, 81 (admin, LAN-only) |
 | pihole | `${PIHOLE_HOST_IP}:53` tcp/udp, 8081 (web UI) |
 | portainer | 9443 |
+| homarr | 7575 (web UI) |
 | vault | 1776 |
 | media-server (on gluetun) | 9696, 7878, 8989, 6767, 8686, 8080, 6881 tcp/udp |
 | media-server (jellyfin) | 8096, 8920, 7359/udp, 1900/udp |
@@ -107,8 +112,9 @@ Everything shares one host, so check for clashes before publishing a port:
 - Images here are pinned to exact stable tags, never `latest` (LinuxServer:
   full `<version>-ls<build>` tag; Gluetun: newest non-pre-release `vX.Y.Z`).
   When bumping a tag, also update the "Image versions" table and the pinned
-  date in `media-server/README.md`. The other stacks currently use
-  `latest`/`lts`.
+  date in `media-server/README.md`. Homarr is also pinned to an exact
+  `vX.Y.Z` (it migrates its database in place on upgrade, with no rollback).
+  The other stacks currently use `latest`/`lts`.
 
 ## vault backup/restore scripts
 

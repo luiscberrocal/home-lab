@@ -175,6 +175,11 @@ pihole/etc-pihole/
 portainer/portainer_data/
 
 # ---------------------------------------------------------------------------
+# Homarr runtime data (SQLite database and configuration)
+# ---------------------------------------------------------------------------
+homarr/appdata/
+
+# ---------------------------------------------------------------------------
 # Jellyfin runtime data (config/database) and media library
 # ---------------------------------------------------------------------------
 media-server/jellyfin/
