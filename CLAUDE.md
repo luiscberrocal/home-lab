@@ -1,0 +1,133 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+Configuration for a single-host Docker home lab. Each top-level folder is one
+independent Docker Compose stack ("component"): `nginx-proxy-manager`,
+`pihole`, `portainer`, `vault` (Vaultwarden) and `media-server` (*arr apps +
+Jellyfin behind a Gluetun VPN). There is no application build, test suite or
+linter. `docs/homelab-design.html` is a standalone page describing the
+planned network (VLANs, Tailscale, NAS, build order), not the current state.
+
+## Commands
+
+Tooling: `just`, Docker Compose, `uv`, `bump-my-version`; the vault scripts
+also need `restic` 0.16+.
+
+```bash
+just                                  # list root recipes
+just npm-up                           # also npm-down, npm-logs (Nginx Proxy Manager)
+just pihole-up                        # also pihole-down, pihole-logs
+just pihole-test [ip]                 # dig: example.com resolves, doubleclick.net -> 0.0.0.0
+just vault backup [--init --check --no-prune]
+just vault restore [--list --snapshot ID --target DIR --in-place --yes]
+just versions                         # VERSION of every component
+just bump <component> <major|minor|patch>
+just bump-dry <component> <part>
+
+# media-server has its own justfile (not a module): run it from that folder
+cd media-server
+just init-env init-folders            # then edit .env before starting
+just up                               # also down, restart, vpn-logs
+just vpn-ip                           # must show the VPN's IP, not the ISP's
+
+docker compose --project-directory <component> config -q   # validate a compose file after editing
+uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
+```
+
+- `config -q` needs the component's `.env` where a variable is required:
+  pihole fails without `PIHOLE_HOST_IP`; the others only warn.
+- A `COMPOSE_FILE` exported in the shell overrides each folder's
+  `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
+  ... no such file`). Prefix compose and `just` commands with
+  `env -u COMPOSE_FILE` when that happens.
+- Run the vault recipes **without** `sudo`; they call `sudo env "PATH=$PATH"`
+  themselves so root finds `uv` and `restic`. `sudo just ...` fails.
+
+## Layout conventions
+
+- Each component folder holds `docker-compose.yml`, an optional
+  `.env.example` (copied to a git-ignored `.env`), its own `VERSION` and
+  `.bumpversion.toml`, and bind-mounted runtime data inside the folder
+  (`data/`, `letsencrypt/`, `etc-pihole/`, `vw-data/`, `portainer_data/`,
+  `arr/`). That data is git-ignored in its own `.gitignore` section; a new
+  stack needs one too, because these folders hold databases and private keys.
+- The root `justfile` drives NPM and Pi-hole with
+  `docker compose --project-directory <dir>`, loads `vault/justfile` as a
+  module (`mod vault`, recipes run inside `vault/`), and lists components in
+  `components := ...`. Add a new component to that list so `versions` sees it.
+
+## Versioning and releases
+
+Components are versioned independently. `just bump` runs bump-my-version with
+the component's config, which updates `VERSION`, commits
+`Bump <component>: X → Y` and tags `<component>-vX.Y.Z`. The history follows
+git-flow: work lands on `develop` (the PR base). A release branch
+`release/<component>-<version>` is cut from `develop`, the bump commit is made
+on it, and it is merged into both `master` and `develop`.
+
+## Ports and networking
+
+Everything shares one host, so check for clashes before publishing a port:
+
+| Stack | Host ports |
+|---|---|
+| nginx-proxy-manager | 80, 443, 81 (admin, LAN-only) |
+| pihole | `${PIHOLE_HOST_IP}:53` tcp/udp, 8081 (web UI) |
+| portainer | 9443 |
+| vault | 1776 |
+| media-server (on gluetun) | 9696, 7878, 8989, 6767, 8686, 8080, 6881 tcp/udp |
+| media-server (jellyfin) | 8096, 8920, 7359/udp, 1900/udp |
+
+- Pi-hole binds DNS to the LAN IP only because `systemd-resolved` holds
+  `127.0.0.53:53`. Never set `FTLCONF_webserver_api_password` in compose:
+  Pi-hole locks any setting that comes from an env var, which breaks password
+  changes. The password lives in `etc-pihole/pihole.toml`.
+- NPM terminates TLS with a wildcard Let's Encrypt cert issued by DNS-01, and
+  local DNS (Pi-hole `misc.dnsmasq_lines`) points `*.<domain>` at the host, so
+  no router ports are opened.
+
+## media-server specifics
+
+- Prowlarr, Radarr, Sonarr, Lidarr, Bazarr and qBittorrent use
+  `network_mode: "service:gluetun"` with `depends_on: gluetun:
+  service_healthy`. Their ports are published **on the gluetun service**, and
+  they reach each other at `localhost:<port>`, not by container name. A new
+  VPN'd service follows the same pattern. Jellyfin stays off the VPN so it can
+  stream on the LAN.
+- `VPN_TYPE` (`wireguard` or `openvpn`) picks which credentials Gluetun
+  reads; after switching, `just restart` the whole stack, not only gluetun.
+  The compose file falls back to `openvpn` when `VPN_TYPE` is unset, while
+  `.env.example` and the README use `wireguard`. Compose passes only the
+  variables listed under gluetun's `environment:` (there is no `env_file`), and
+  the `WIREGUARD_*` lines there are commented out, so a WireGuard key in `.env`
+  never reaches the container until they are uncommented.
+- Images here are pinned to exact stable tags, never `latest` (LinuxServer:
+  full `<version>-ls<build>` tag; Gluetun: newest non-pre-release `vX.Y.Z`).
+  When bumping a tag, also update the "Image versions" table and the pinned
+  date in `media-server/README.md`. The other stacks currently use
+  `latest`/`lts`.
+
+## vault backup/restore scripts
+
+- `vault/backup.py` and `vault/restore.py` are self-contained PEP 723 `uv`
+  scripts (click + rich declared inline), run as root, reading
+  `vault/backup.env` (git-ignored; template `backup.env.example`).
+- They share no module. `log` and `load_env_file` are identical copies in both
+  files; change them together. `require_restic_settings` and `restic` share
+  names but differ on purpose: only backup checks the restic version (0.16+,
+  needed for `--group-by`) and that the password file is readable, and only
+  backup's `restic()` takes a `cwd`. Don't "sync" those.
+- Backup copies `db.sqlite3` with SQLite's online backup API plus
+  `PRAGMA integrity_check` (safe while Vaultwarden runs), stages it with
+  attachments, sends, `config.json` and `rsa_key*` in a random temp dir, then
+  runs restic. The `--group-by host,tags` on `backup` and `forget` is
+  load-bearing: with the default `host,paths`, the random staging path makes
+  every snapshot its own group and retention never deletes anything.
+- Restore filters only by `--tag vaultwarden`, deliberately with no host
+  filter, so a new server can restore the old server's snapshots.
+  `--in-place` stops the container, renames the live data to
+  `vw-data.pre-restore-<time>` and rolls back on failure.
+- Cron scheduling is documented in `vault/docs/backup-schedule.md`.
