@@ -1,5 +1,21 @@
 ---
 name: arr
+
+# Healthchecks + autoheal (see README "Health checks and auto-restart").
+# Docker never restarts a container just because it is unhealthy, so the autoheal
+# service below restarts every container labelled autoheal=true once it turns unhealthy.
+# The VPN'd apps check their own web server AND gluetun's health server on 127.0.0.1:9999.
+# That port is only reachable while they share a live network namespace with a healthy
+# gluetun, so a dropped tunnel or a restarted gluetun makes them unhealthy and autoheal restarts them.
+x-vpn-healthcheck: &vpn-healthcheck
+  interval: 30s
+  timeout: 10s
+  retries: 5          # ~2.5 min of failures before autoheal acts, so short VPN reconnects are ignored
+  start_period: 60s
+
+x-autoheal-label: &autoheal-label
+  autoheal: "true"
+
 services:
 
 ############################
@@ -22,6 +38,10 @@ services:
       - ${ARR_ROOT}/radarr/config:/config
       - ${ARR_ROOT}/radarr/movies:/movies #optional
       - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:7878/ping && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -44,6 +64,10 @@ services:
       - ${ARR_ROOT}/sonarr/config:/config
       - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
       - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8989/ping && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -64,6 +88,10 @@ services:
       - TZ=${TZ}
     volumes:
       - ${ARR_ROOT}/prowlarr/config:/config
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9696/ping && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -86,6 +114,10 @@ services:
       - ${ARR_ROOT}/bazarr/config:/config
       - ${ARR_ROOT}/radarr/movies:/movies #optional
       - ${ARR_ROOT}/sonarr/tvseries:/tv #optional
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:6767/ && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -108,6 +140,10 @@ services:
       - ${ARR_ROOT}/lidarr/config:/config
       - ${ARR_ROOT}/lidarr/music:/music #optional
       - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8686/ping && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -131,6 +167,10 @@ services:
     volumes:
       - ${ARR_ROOT}/qbittorrent/config:/config
       - ${ARR_ROOT}/qbittorrent/downloads:/downloads #optional
+    healthcheck:
+      <<: *vpn-healthcheck
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/ && curl -fsS -o /dev/null http://127.0.0.1:9999"]
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
@@ -153,6 +193,13 @@ services:
       - 8920:8920 #optional
       - 7359:7359/udp #optional
       - 1900:1900/udp #optional
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8096/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    labels: *autoheal-label
     restart: unless-stopped
 
 #############################
@@ -188,6 +235,31 @@ services:
       - SERVER_COUNTRIES=${SERVER_COUNTRIES}
     volumes:
       - ${ARR_ROOT}/gluetun:/gluetun
+    # Gluetun already restarts the VPN by itself when its check fails (every 5s by default).
+    # The slower Docker check below only lets autoheal restart the whole container if gluetun
+    # stays unhealthy for ~3 minutes, i.e. its own recovery is stuck.
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+    labels: *autoheal-label
     restart: unless-stopped
 
 ############################
+# AUTOHEAL
+############################
+
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    container_name: autoheal
+    environment:
+      - TZ=${TZ}
+      - AUTOHEAL_CONTAINER_LABEL=autoheal   # only containers labelled autoheal=true (this stack), never other projects
+      - AUTOHEAL_INTERVAL=30                 # seconds between checks
+      - AUTOHEAL_START_PERIOD=120            # wait after autoheal starts before the first check
+      - AUTOHEAL_DEFAULT_STOP_TIMEOUT=30
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
