@@ -170,10 +170,10 @@ just tailscale-status  # shows the node's 100.x.y.z IP
 ### 2. Use it
 
 From any device on the tailnet, use the host's Tailscale IP or MagicDNS name
-(`home-lab.<tailnet>.ts.net`) instead of its LAN IP, e.g.
-`http://home-lab:81` (NPM admin), `http://home-lab:8081/admin` (Pi-hole),
-`https://home-lab:9443` (Portainer), `http://home-lab:8096` (Jellyfin),
-or `ssh user@home-lab`.
+(`home-nas.<tailnet>.ts.net`) instead of its LAN IP, e.g.
+`http://home-nas:81` (NPM admin), `http://home-nas:8081/admin` (Pi-hole),
+`https://home-nas:9443` (Portainer), `http://home-nas:8096` (Jellyfin),
+or `ssh user@home-nas`.
 
 ### Notes
 

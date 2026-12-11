@@ -4,7 +4,7 @@
 # Docs: https://tailscale.com/kb/1282/docker
 services:
   tailscale:
-    image: tailscale/tailscale:stable
+    image: tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c
     container_name: tailscale
     # Host networking: the tailscale0 interface is created on the host itself,
     # so every port the host (and its published containers) listens on is
@@ -17,7 +17,7 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       - TZ=${TZ:-America/Panama}
-      - TS_HOSTNAME=${TS_HOSTNAME:-home-lab}
+      - TS_HOSTNAME=${TS_HOSTNAME:-home-nas}
       - TS_AUTHKEY=${TS_AUTHKEY:-}
       - TS_STATE_DIR=/var/lib/tailscale   # persist node identity across restarts
       - TS_USERSPACE=false                # kernel networking (real tailscale0 interface)
