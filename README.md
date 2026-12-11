@@ -143,6 +143,46 @@ when their DHCP lease renews (reconnect Wi-Fi to force it).
 - If Pi-hole is down, devices that only use it lose DNS. Keep the host up,
   or add a second Pi-hole for redundancy.
 
+## Remote access: Tailscale
+
+Tailscale puts the Docker host on your tailnet, so you can reach it from
+anywhere without opening router ports. This setup is **host access only**:
+no subnet routes and no exit node, and tailnet DNS settings are ignored
+(`--accept-dns=false`), so the host keeps using its own resolver.
+
+### 1. Start Tailscale
+
+```bash
+cd tailscale
+cp .env.example .env   # set TS_HOSTNAME and TS_AUTHKEY
+just tailscale-up
+just tailscale-status  # shows the node's 100.x.y.z IP
+```
+
+- Create the auth key in the admin console (*Settings → Keys → Generate
+  auth key*). A one-off key is enough: after the first login the node
+  identity lives in `tailscale/state/`, so you can clear `TS_AUTHKEY`.
+- Without a key, run `docker exec tailscale tailscale up` and open the
+  login URL it prints.
+- In the admin console, consider *Disable key expiry* for this machine so
+  it doesn't drop off the tailnet every 180 days.
+
+### 2. Use it
+
+From any device on the tailnet, use the host's Tailscale IP or MagicDNS name
+(`home-nas.<tailnet>.ts.net`) instead of its LAN IP, e.g.
+`http://home-nas:81` (NPM admin), `http://home-nas:8081/admin` (Pi-hole),
+`https://home-nas:9443` (Portainer), `http://home-nas:8096` (Jellyfin),
+or `ssh user@home-nas`.
+
+### Notes
+
+- The container uses host networking and kernel mode (`/dev/net/tun`), so
+  it creates a real `tailscale0` interface on the host.
+- `tailscale/state` holds the node's private key and is git-ignored.
+- The `*.home.example.com` names resolve only via Pi-hole on the LAN, so
+  they don't work over Tailscale in this setup.
+
 ## Password manager: Vaultwarden
 
 Vaultwarden runs from `vault/docker-compose.yml`, with its data in

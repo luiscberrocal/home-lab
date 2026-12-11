@@ -1,0 +1,35 @@
+# Tailscale - puts this Docker host on the tailnet so it can be reached
+# remotely (SSH, NPM, Pi-hole UI, Portainer, Jellyfin...) by its Tailscale IP
+# or MagicDNS name. Host access only: no subnet routes, no exit node.
+# Docs: https://tailscale.com/kb/1282/docker
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.106.4
+    container_name: tailscale
+    # Host networking: the tailscale0 interface is created on the host itself,
+    # so every port the host (and its published containers) listens on is
+    # reachable over the tailnet.
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - TZ=${TZ:-America/Panama}
+      - TS_HOSTNAME=${TS_HOSTNAME:-home-nas}
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_STATE_DIR=/var/lib/tailscale   # persist node identity across restarts
+      - TS_USERSPACE=false                # kernel networking (real tailscale0 interface)
+      # Don't take DNS settings from the tailnet: keep the host's resolver.
+      - TS_EXTRA_ARGS=--accept-dns=false
+    volumes:
+      - ./state:/var/lib/tailscale        # node key and state (git-ignored)
+    healthcheck:
+      # Exits non-zero when tailscaled is down, logged out or needs login.
+      test: ["CMD", "tailscale", "status", "--peers=false"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped

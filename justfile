@@ -37,6 +37,25 @@ pihole-test ip="192.168.68.106":
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
 
+tailscale_dir := "tailscale"
+
+# Start Tailscale in the background
+tailscale-up:
+    docker compose --project-directory {{tailscale_dir}} up -d
+
+# Stop and remove the Tailscale container (node state is kept)
+tailscale-down:
+    docker compose --project-directory {{tailscale_dir}} down
+
+# Follow Tailscale logs
+tailscale-logs:
+    docker compose --project-directory {{tailscale_dir}} logs -f --tail=100
+
+# Show this node's Tailscale status and IPs
+tailscale-status:
+    docker exec tailscale tailscale status
+    docker exec tailscale tailscale ip
+
 # Vaultwarden backup and restore (just vault backup, just vault restore)
 mod vault
 
@@ -44,7 +63,7 @@ mod vault
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
 
-components := "media-server nginx-proxy-manager pihole portainer vault"
+components := "media-server nginx-proxy-manager pihole portainer tailscale vault"
 
 # Show the current version of every component
 versions:
