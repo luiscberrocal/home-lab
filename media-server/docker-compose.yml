@@ -238,10 +238,14 @@ services:
     # Gluetun already restarts the VPN by itself when its check fails (every 5s by default).
     # The slower Docker check below only lets autoheal restart the whole container if gluetun
     # stays unhealthy for ~3 minutes, i.e. its own recovery is stuck.
+    # The built-in check can stay green while the tunnel drops most traffic (seen with a
+    # degraded ProtonVPN server: small packets pass, TLS handshakes stall), so the check
+    # also makes a real HTTPS request through the tunnel. That covers DNS, TCP and a full
+    # TLS handshake with large packets.
     healthcheck:
-      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      test: ["CMD-SHELL", "/gluetun-entrypoint healthcheck && wget -q -T 8 -O /dev/null https://www.cloudflare.com/cdn-cgi/trace"]
       interval: 30s
-      timeout: 10s
+      timeout: 20s
       retries: 6
       start_period: 60s
     labels: *autoheal-label

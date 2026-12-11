@@ -63,7 +63,9 @@ Docker's own `restart: unless-stopped` only reacts to a container exiting, never
 | Radarr, Sonarr, Lidarr, Prowlarr | `localhost:<port>/ping` **and** gluetun's health server `127.0.0.1:9999` | ~2.5 min unhealthy (30s × 5) |
 | Bazarr, qBittorrent | web UI on `localhost:<port>/` **and** `127.0.0.1:9999` | ~2.5 min unhealthy (30s × 5) |
 | Jellyfin | `localhost:8096/health` | ~2.5 min unhealthy (30s × 5) |
-| Gluetun | its built-in `/gluetun-entrypoint healthcheck`, slowed to 30s × 6 | ~3 min unhealthy |
+| Gluetun | its built-in `/gluetun-entrypoint healthcheck` **and** a real HTTPS request through the tunnel (`wget https://www.cloudflare.com/cdn-cgi/trace`), 30s × 6 | ~3 min unhealthy |
+
+Why gluetun also makes an HTTPS request: its built-in check can stay `healthy` while a degraded VPN server drops most traffic (small packets pass, TLS handshakes stall). The apps then cannot resolve or reach anything (Radarr shows no search results) and nothing gets restarted. A full HTTPS request covers DNS, TCP and a TLS handshake with large packets, so autoheal restarts gluetun and it connects to another server.
 
 Why the VPN'd apps also check `127.0.0.1:9999`: they share gluetun's network namespace, so that port answers only while gluetun is running in the same namespace and its tunnel is healthy.
 If the tunnel stays down, or gluetun restarts and leaves the apps in an orphaned namespace with no network, the check fails and autoheal restarts the apps, which reattach to gluetun.
