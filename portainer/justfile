@@ -1,0 +1,28 @@
+# Portainer recipes. Run from this folder: `just <recipe>`.
+# Standalone, not a root `mod`, like the other stacks' justfiles.
+# `fallback` lets root recipes (just versions, just bump ...) run from here too.
+set dotenv-load
+set fallback := true
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Use this folder's compose file even if COMPOSE_FILE is set in the shell
+export COMPOSE_FILE := "docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Start Portainer in the background
+up:
+    docker compose up -d
+
+# Stop and remove the Portainer container (data is kept)
+down:
+    docker compose down
+
+# Stop Portainer, then start it again
+restart: down up
+
+# Follow Portainer logs
+logs:
+    docker compose logs -f --tail=100

@@ -35,6 +35,11 @@ just init-env init-folders            # then edit .env before starting
 just up                               # also down, restart, vpn-logs
 just vpn-ip                           # must show the VPN's IP, not the ISP's
 
+# nginx-proxy-manager, pihole, portainer and homarr: same, from their folder
+just up                               # also down, restart, logs
+just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
+just test [ip]                        # pihole only; also password, gravity
+
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
 ```
@@ -45,7 +50,9 @@ uv run -q --script vault/backup.py --help                   # smoke-test a vault
 - A `COMPOSE_FILE` exported in the shell overrides each folder's
   `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
   ... no such file`). Prefix compose and `just` commands with
-  `env -u COMPOSE_FILE` when that happens.
+  `env -u COMPOSE_FILE` when that happens. The nginx-proxy-manager, pihole,
+  portainer and homarr justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
+  so their own recipes are immune; the root recipes and media-server are not.
 - Run the vault recipes **without** `sudo`; they call `sudo env "PATH=$PATH"`
   themselves so root finds `uv` and `restic`. `sudo just ...` fails.
 
@@ -55,13 +62,19 @@ uv run -q --script vault/backup.py --help                   # smoke-test a vault
   `.env.example` (copied to a git-ignored `.env`), its own `VERSION` and
   `.bumpversion.toml`, and bind-mounted runtime data inside the folder
   (`data/`, `letsencrypt/`, `etc-pihole/`, `vw-data/`, `portainer_data/`,
-  `appdata/`, `arr/`). That data is git-ignored in its own `.gitignore`
-  section; a new stack needs one too, because these folders hold databases
-  and private keys.
+  `arr/`; homarr mounts `data/` at `/appdata`). That data is git-ignored in
+  its own `.gitignore` section; a new stack needs one too, because these
+  folders hold databases and private keys.
 - The root `justfile` drives NPM, Pi-hole and Homarr with
   `docker compose --project-directory <dir>`, loads `vault/justfile` as a
   module (`mod vault`, recipes run inside `vault/`), and lists components in
   `components := ...`. Add a new component to that list so `versions` sees it.
+- Every compose stack also has its own `justfile`, run from its folder.
+  Except vault's, they are standalone, not root `mod`s: a module does not
+  load its own folder's `.env`, and media-server's `ARR_ROOT` and pihole's
+  `test` default (`PIHOLE_HOST_IP`) need it. The nginx-proxy-manager,
+  pihole, portainer and homarr ones set `fallback := true`, so root recipes
+  (`versions`, `bump`, `pihole-test`...) still resolve from inside them.
 
 ## Versioning and releases
 

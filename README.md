@@ -31,8 +31,8 @@ How it works:
 
 ```bash
 cd nginx-proxy-manager
-cp .env.example .env        # adjust TZ if needed
-docker compose up -d
+just init-env               # creates .env; adjust TZ if needed
+just up
 ```
 
 Open `http://192.168.68.101:81`, sign in and create the admin account when
@@ -101,9 +101,9 @@ Every device that uses it as its DNS server gets ads blocked.
 
 ```bash
 cd pihole
-cp .env.example .env   # set PIHOLE_HOST_IP
-just pihole-up
-docker exec -it pihole pihole setpassword   # set the web UI password
+just init-env          # creates .env; set PIHOLE_HOST_IP
+just up
+just password          # set the web UI password
 ```
 
 - DNS listens on `PIHOLE_HOST_IP:53` only. `systemd-resolved` already uses
@@ -115,7 +115,7 @@ docker exec -it pihole pihole setpassword   # set the web UI password
 ### 2. Test it before switching the network
 
 ```bash
-just pihole-test                  # or: dig @192.168.68.106 doubleclick.net
+just test                         # from pihole/; or: dig @192.168.68.106 doubleclick.net
 ```
 
 `example.com` should return real IPs and `doubleclick.net` should return
@@ -132,13 +132,13 @@ when their DHCP lease renews (reconnect Wi-Fi to force it).
 
 ### Notes
 
-- Change the password with `docker exec -it pihole pihole setpassword` or in
+- Change the password with `just password` (from `pihole/`) or in
   the web UI (*Settings → Web interface / API*). It's stored in
   `pihole/etc-pihole/pihole.toml`, not in `.env`. Don't set
   `FTLCONF_webserver_api_password` in the compose file: Pi-hole locks any
   setting that comes from an environment variable, so both of these would fail.
 - Something legitimate broken? Find the domain in *Query Log* and allow it.
-- Add more lists under *Lists*, then run `docker exec pihole pihole -g`.
+- Add more lists under *Lists*, then run `just gravity` (from `pihole/`).
 - `pihole/etc-pihole` holds settings and logs and is git-ignored.
 - If Pi-hole is down, devices that only use it lose DNS. Keep the host up,
   or add a second Pi-hole for redundancy.

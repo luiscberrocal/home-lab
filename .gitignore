@@ -177,7 +177,7 @@ portainer/portainer_data/
 # ---------------------------------------------------------------------------
 # Homarr runtime data (SQLite database and configuration)
 # ---------------------------------------------------------------------------
-homarr/appdata/
+homarr/data/
 
 # ---------------------------------------------------------------------------
 # Jellyfin runtime data (config/database) and media library
