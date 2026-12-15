@@ -180,6 +180,11 @@ portainer/portainer_data/
 homarr/data/
 
 # ---------------------------------------------------------------------------
+# RustDesk server runtime data (contains the server's private key)
+# ---------------------------------------------------------------------------
+rustdesk/data/
+
+# ---------------------------------------------------------------------------
 # Jellyfin runtime data (config/database) and media library
 # ---------------------------------------------------------------------------
 media-server/jellyfin/

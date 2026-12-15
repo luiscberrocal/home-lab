@@ -1,0 +1,32 @@
+# RustDesk server recipes. Run from this folder: `just <recipe>`.
+# Standalone, not a root `mod`, like the other stacks' justfiles.
+# `fallback` lets root recipes (just versions, just bump ...) run from here too.
+set dotenv-load
+set fallback := true
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Use this folder's compose file even if COMPOSE_FILE is set in the shell
+export COMPOSE_FILE := "docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Start hbbs and hbbr in the background
+up:
+    docker compose up -d
+
+# Stop and remove the RustDesk containers (keys and data are kept)
+down:
+    docker compose down
+
+# Stop RustDesk, then start it again
+restart: down up
+
+# Follow RustDesk logs
+logs:
+    docker compose logs -f --tail=100
+
+# Print the public key to paste into the clients' "Key" field
+key:
+    @cat data/id_ed25519.pub; echo
