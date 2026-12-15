@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Configuration for a single-host Docker home lab. Each top-level folder is one
 independent Docker Compose stack ("component"): `nginx-proxy-manager`,
-`pihole`, `portainer`, `homarr` (dashboard), `vault` (Vaultwarden) and
+`pihole`, `portainer`, `homarr` (dashboard), `rustdesk` (RustDesk server),
+`vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
 application build, test suite or linter. `docs/homelab-design.html` is a
 standalone page describing the planned network (VLANs, Tailscale, NAS, build
@@ -95,6 +96,7 @@ Everything shares one host, so check for clashes before publishing a port:
 | pihole | `${PIHOLE_HOST_IP}:53` tcp/udp, 8081 (web UI) |
 | portainer | 9443 |
 | homarr | 7575 (web UI) |
+| rustdesk (host network) | 21115-21119 tcp, 21116/udp |
 | vault | 1776 |
 | media-server (on gluetun) | 9696, 7878, 8989, 6767, 8686, 8080, 6881 tcp/udp |
 | media-server (jellyfin) | 8096, 8920, 7359/udp, 1900/udp |

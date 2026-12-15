@@ -63,7 +63,7 @@ mod vault
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
 
-components := "media-server nginx-proxy-manager pihole portainer tailscale vault"
+components := "media-server nginx-proxy-manager pihole portainer rustdesk tailscale vault"
 
 # Show the current version of every component
 versions:
