@@ -12,7 +12,7 @@ services:
     # Pinned to an exact release. Tags:
     # https://hub.docker.com/r/rustdesk/rustdesk-server/tags
     image: rustdesk/rustdesk-server:1.1.16
-    container_name: rustdesk-hbbs
+    container_name: rustdesk-id
     command: hbbs
     restart: unless-stopped
     network_mode: host
@@ -25,7 +25,7 @@ services:
 
   hbbr:
     image: rustdesk/rustdesk-server:1.1.16
-    container_name: rustdesk-hbbr
+    container_name: rustdesk-relay
     command: hbbr
     restart: unless-stopped
     network_mode: host
