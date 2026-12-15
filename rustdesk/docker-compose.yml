@@ -1,0 +1,33 @@
+# RustDesk server - self-hosted ID/rendezvous (hbbs) and relay (hbbr) servers
+# for the RustDesk remote desktop client.
+# Docs: https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/docker/
+#
+# Both use host networking, as the official docs recommend, so hbbs sees the
+# clients' real IPs for NAT hole punching. Nothing is published with `ports:`;
+# the servers listen directly on the host:
+#   hbbs: 21115/tcp (NAT test), 21116/tcp+udp (ID/rendezvous), 21118/tcp (web client)
+#   hbbr: 21117/tcp (relay), 21119/tcp (web client)
+services:
+  hbbs:
+    # Pinned to an exact release. Tags:
+    # https://hub.docker.com/r/rustdesk/rustdesk-server/tags
+    image: rustdesk/rustdesk-server:1.1.16
+    container_name: rustdesk-id
+    command: hbbs
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      # Key pair (id_ed25519 / id_ed25519.pub) and the peer database.
+      # Clients need the public key; keep the private key with your backups.
+      - ./data:/root
+    depends_on:
+      - hbbr
+
+  hbbr:
+    image: rustdesk/rustdesk-server:1.1.16
+    container_name: rustdesk-relay
+    command: hbbr
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./data:/root

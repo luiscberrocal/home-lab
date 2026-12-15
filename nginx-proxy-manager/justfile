@@ -1,0 +1,32 @@
+# Nginx Proxy Manager recipes. Run from this folder: `just <recipe>`.
+# Standalone, not a root `mod`: a module would not load this folder's .env.
+# `fallback` lets root recipes (just versions, just bump ...) run from here too.
+set dotenv-load
+set fallback := true
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Use this folder's compose file even if COMPOSE_FILE is set in the shell
+export COMPOSE_FILE := "docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Create .env from .env.example if it doesn't exist yet
+init-env:
+    @if [ -f .env ]; then echo ".env already exists"; else cp .env.example .env && echo "Created .env, edit it before running up"; fi
+
+# Start Nginx Proxy Manager in the background
+up:
+    docker compose up -d
+
+# Stop and remove the Nginx Proxy Manager container (data is kept)
+down:
+    docker compose down
+
+# Stop Nginx Proxy Manager, then start it again
+restart: down up
+
+# Follow Nginx Proxy Manager logs
+logs:
+    docker compose logs -f --tail=100
