@@ -40,9 +40,11 @@ just vpn-ip                           # must show the VPN's IP, not the ISP's
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
 just test [ip]                        # pihole only; also password, gravity
+just sync-hosts [--dry-run --prune]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
+uv run -q --script nginx-proxy-manager/sync_hosts.py --help
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
@@ -152,3 +154,16 @@ Everything shares one host, so check for clashes before publishing a port:
   `--in-place` stops the container, renames the live data to
   `vw-data.pre-restore-<time>` and rolls back on failure.
 - Cron scheduling is documented in `vault/docs/backup-schedule.md`.
+
+## NPM proxy host sync
+
+- `nginx-proxy-manager/sync_hosts.py` (PEP 723 `uv` script) applies the
+  git-ignored `proxy-hosts.yaml` (template `proxy-hosts.example.yaml`) through
+  NPM's REST API, logging in with `NPM_URL`/`NPM_IDENTITY`/`NPM_SECRET` from
+  the folder's `.env`. The user must not have 2FA.
+- Hosts match NPM by their exact set of domains; a partial overlap is an error.
+  Only fields the YAML sets are compared and `PUT`, so UI-only settings
+  survive, and unlisted NPM hosts are deleted only with `--prune`.
+- Field names come from NPM 2.17's OpenAPI schema (`GET /api/schema` on port
+  81). The create/update bodies reject unknown keys (`additionalProperties:
+  false`), so check that schema after an NPM upgrade.
