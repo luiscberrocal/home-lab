@@ -31,6 +31,6 @@ restart: down up
 logs:
     docker compose logs -f --tail=100
 
-# Create/update proxy hosts from proxy-hosts.yaml (--dry-run, --prune, --help)
+# Create/update proxy hosts from proxy-hosts.yaml (--dry-run, --import, --prune, --help)
 sync-hosts *args:
     uv run -q --script sync_hosts.py {{ args }}

@@ -3,6 +3,7 @@
 # created, an existing one is updated when a field set here differs. Fields
 # left out keep whatever NPM has (so tweaks made in the UI survive), and NPM
 # hosts that are not listed here are left alone unless you pass --prune.
+# --import appends the NPM hosts missing here (keep `hosts` the last key).
 
 # Applied to every host; a host can override any of them.
 defaults:

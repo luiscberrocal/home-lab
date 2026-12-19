@@ -17,6 +17,9 @@ they differ; fields the file does not set (locations, advanced config...)
 are left as they are in NPM. Hosts in NPM that are not in the file are never
 touched, unless --prune is given.
 
+--import goes the other way: it appends the NPM hosts missing from the file to
+it and changes nothing in NPM.
+
 Credentials come from NPM_URL, NPM_IDENTITY and NPM_SECRET (the folder's
 .env when run through `just sync-hosts`). Template: proxy-hosts.example.yaml.
 """
@@ -24,6 +27,8 @@ Credentials come from NPM_URL, NPM_IDENTITY and NPM_SECRET (the folder's
 from __future__ import annotations
 
 import sys
+import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -126,8 +131,13 @@ def load_config(path: Path) -> list[dict[str, Any]]:
     """Read the YAML file and return each host merged over `defaults`."""
     if not path.is_file():
         raise SyncError(f"{path} not found. Copy proxy-hosts.example.yaml to it and edit it.")
+    return parse_config(path.read_text(), path)[1]
+
+
+def parse_config(text: str, path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return `defaults` and the merged hosts; `path` is only for messages."""
     try:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
         raise SyncError(f"{path} is not valid YAML: {exc}") from None
     if not isinstance(data, dict):
@@ -160,7 +170,7 @@ def load_config(path: Path) -> list[dict[str, Any]]:
                 raise SyncError(f"{path}: {domain} is listed in both {seen[domain]} and {where}.")
             seen[domain] = where
         merged.append(entry)
-    return merged
+    return defaults, merged
 
 
 def check_keys(mapping: dict[str, Any], where: str, allow_required: bool) -> None:
@@ -335,6 +345,122 @@ def apply_plan(npm: Npm, plan: Plan) -> None:
         console.print(f"[red]deleted[/red] {escape(', '.join(host['domain_names']))} (id {host['id']})")
 
 
+# ------------------------------------------------------------------ importing
+
+
+class EntryDumper(yaml.SafeDumper):
+    """Writes multi-line strings (advanced_config) as `|` blocks."""
+
+
+def _represent_str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|" if "\n" in value else None)
+
+
+EntryDumper.add_representer(str, _represent_str)
+
+
+def reference(item_id: int, names: list[Any], items: list[dict[str, Any]], resolve: Callable) -> Any:
+    """The first name that resolves back to this id, else the id itself."""
+    if not item_id:
+        return "none"
+    for name in names:
+        try:
+            if name and resolve(name, items) == item_id:
+                return name
+        except SyncError:
+            continue
+    return item_id
+
+
+def host_to_entry(host: dict[str, Any], defaults: dict[str, Any], certs: list, lists: list) -> dict[str, Any]:
+    """The YAML entry for an NPM host: what `defaults` (or NPM's own) don't already say."""
+    domains = host["domain_names"]
+    entry: dict[str, Any] = {"domains": domains[0] if len(domains) == 1 else list(domains)}
+    for key in (*SCALAR_FIELDS, *BOOL_FIELDS, *LIST_FIELDS):
+        value = normalize(key, host.get(key))
+        if key in REQUIRED_KEYS or value != normalize(key, defaults.get(key)):
+            entry[key] = value
+
+    cert_id = normalize("certificate_id", host.get("certificate_id"))
+    if cert_id != resolve_certificate(defaults.get("certificate"), certs):
+        cert = next((c for c in certs if c["id"] == cert_id), {})
+        names = [cert.get("nice_name"), *cert.get("domain_names", [])]
+        entry["certificate"] = reference(cert_id, names, certs, resolve_certificate)
+    list_id = normalize("access_list_id", host.get("access_list_id"))
+    if list_id != resolve_access_list(defaults.get("access_list"), lists):
+        names = [a.get("name") for a in lists if a["id"] == list_id]
+        entry["access_list"] = reference(list_id, names, lists, resolve_access_list)
+    if bool(host.get("enabled")) != bool(defaults.get("enabled", True)):
+        entry["enabled"] = bool(host.get("enabled"))
+    return entry
+
+
+def entries_to_append(text: str, entries: list[dict[str, Any]]) -> str:
+    """YAML for the entries, to go at the end of a file that contains `text`."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    hosts = None
+    if isinstance(root, yaml.MappingNode):
+        hosts = next((value for key, value in root.value if key.value == "hosts"), None)
+    has_items = isinstance(hosts, yaml.SequenceNode) and hosts.value
+    indent = hosts.start_mark.column if has_items and not hosts.flow_style else 2
+
+    blocks = [
+        yaml.dump([e], Dumper=EntryDumper, sort_keys=False, allow_unicode=True, width=float("inf"))
+        for e in entries
+    ]
+    prefix = "\n" if text and not text.endswith("\n") else ""
+    prefix += "hosts:\n" if hosts is None else "\n"
+    return prefix + textwrap.indent("\n".join(blocks), " " * indent)
+
+
+def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool) -> None:
+    """Append the NPM hosts missing from the file to it. Never writes to NPM."""
+    text = path.read_text() if path.is_file() else ""
+    defaults, entries = parse_config(text, path)
+    listed = {domain: entry for entry in entries for domain in entry["domains"]}
+
+    missing = []
+    for host in existing:
+        domains = normalize("domain_names", host["domain_names"])
+        shared = [d for d in domains if d in listed]
+        if not shared:
+            missing.append(host)
+        elif listed[shared[0]]["domains"] != domains:
+            err_console.print(
+                f"[yellow]skipped[/yellow] {escape(', '.join(domains))} (id {host['id']}): the file already "
+                f"lists {escape(', '.join(shared))} with a different set of domains."
+            )
+    if not missing:
+        console.print("Nothing to import.")
+        return
+
+    addition = entries_to_append(text, [host_to_entry(h, defaults, certs, lists) for h in missing])
+    # Check the result before writing: the old entries must be intact, and
+    # syncing the new ones must change nothing in NPM.
+    try:
+        _, after = parse_config(text + addition, path)
+        added = after[len(entries):]
+        plan = build_plan(added, existing, certs, lists, prune=False)
+        valid = after[: len(entries)] == entries and len(plan.unchanged) == len(missing) and not plan.writes()
+    except SyncError:
+        valid = False
+    if not valid:
+        console.print(addition, markup=False)
+        raise SyncError(
+            f"The entries above can't be appended to {path} safely, so it was not changed. "
+            "`hosts` must be the last key and a block list (not `[]`); fix that or paste them by hand."
+        )
+
+    if dry_run:
+        console.print(addition.strip("\n"), markup=False)
+        console.print(f"[dim]Dry run: {len(missing)} host(s) to import, nothing was written.[/dim]")
+        return
+    with path.open("a") as handle:
+        handle.write(addition)
+    for host in missing:
+        console.print(f"[green]imported[/green] {escape(', '.join(host['domain_names']))} (id {host['id']})")
+
+
 # ------------------------------------------------------------------------ CLI
 
 
@@ -348,19 +474,26 @@ def apply_plan(npm: Npm, plan: Plan) -> None:
 @click.option("--identity", envvar="NPM_IDENTITY", help="NPM login email (env NPM_IDENTITY).")
 @click.option("--secret", envvar="NPM_SECRET", help="NPM password (env NPM_SECRET).")
 @click.option("-n", "--dry-run", is_flag=True, help="Show what would change; write nothing.")
+@click.option("--import", "do_import", is_flag=True,
+              help="Add NPM proxy hosts missing from the file to it; NPM is not changed.")
 @click.option("--prune", is_flag=True, help="Also delete NPM proxy hosts that are not in the file.")
 @click.option("-y", "--yes", is_flag=True, help="Don't ask before deleting with --prune.")
 def main(config_file: Path, url: str, identity: str | None, secret: str | None,
-         dry_run: bool, prune: bool, yes: bool) -> None:
+         dry_run: bool, do_import: bool, prune: bool, yes: bool) -> None:
     """Create or update Nginx Proxy Manager proxy hosts from a YAML file."""
+    if do_import and prune:
+        raise click.UsageError("--import and --prune can't be used together.")
     try:
         if not identity or not secret:
             raise SyncError("Set NPM_IDENTITY and NPM_SECRET (in .env) or pass --identity/--secret.")
-        entries = load_config(config_file)
+        entries = [] if do_import else load_config(config_file)
         npm = Npm(url, identity, secret)
         existing = npm.get("/nginx/proxy-hosts")
         certs = npm.get("/nginx/certificates")
         lists = npm.get("/nginx/access-lists")
+        if do_import:
+            import_hosts(config_file, existing, certs, lists, dry_run)
+            return
         plan = build_plan(entries, existing, certs, lists, prune)
 
         show_plan(plan)

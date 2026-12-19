@@ -27,7 +27,7 @@ dependencies are declared inside the file.
 
 | File | Purpose |
 |---|---|
-| `sync_hosts.py` | Applies `proxy-hosts.yaml` to NPM |
+| `sync_hosts.py` | Applies `proxy-hosts.yaml` to NPM, or imports NPM's hosts into it |
 | `proxy-hosts.example.yaml` | Template; copy to `proxy-hosts.yaml` (git-ignored, holds your domains and LAN IPs) |
 | `.env` | `NPM_URL`, `NPM_IDENTITY`, `NPM_SECRET` (see below) |
 
@@ -73,6 +73,8 @@ above first.
 cp proxy-hosts.example.yaml proxy-hosts.yaml   # then edit it
 just sync-hosts --dry-run                      # show what would change
 just sync-hosts                                # apply
+just sync-hosts --import --dry-run             # print NPM hosts missing from the file
+just sync-hosts --import                       # add them to the file
 just sync-hosts --prune                        # also delete hosts not in the file (asks first)
 ```
 
@@ -86,6 +88,12 @@ just sync-hosts --prune                        # also delete hosts not in the fi
   `"*.example.com"`), its id, or `none`.
 - NPM hosts that aren't in the file are left alone unless you pass
   `--prune`.
+- `--import` appends those hosts to the file (creating it if needed) and
+  changes nothing in NPM. Existing entries and comments stay as they are, and
+  settings that differ from `defaults` are written out, so the next sync
+  doesn't change the imported hosts. A host that only partly overlaps an entry
+  is skipped with a warning. `hosts` must be the last key in the file. It
+  can't be combined with `--prune`.
 
 The request fields follow NPM 2.17's API schema (`GET /api/schema` on port
 81). NPM rejects unknown fields, and this stack runs the `latest` image, so
