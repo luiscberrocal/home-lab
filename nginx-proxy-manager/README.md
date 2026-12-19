@@ -72,12 +72,17 @@ above first.
 ```bash
 cp proxy-hosts.example.yaml proxy-hosts.yaml   # then edit it
 just sync-hosts --dry-run                      # show what would change
-just sync-hosts                                # apply
+just sync-hosts                                # show the plan, ask, then apply
+just sync-hosts --yes                          # apply without asking
 just sync-hosts --import --dry-run             # print NPM hosts missing from the file
 just sync-hosts --import                       # add them to the file
-just sync-hosts --prune                        # also delete hosts not in the file (asks first)
+just sync-hosts --prune                        # also delete hosts not in the file
 ```
 
+- The plan is shown as a table, and nothing is created, changed or deleted in
+  NPM until you answer `y` (the default is no). Without a terminal, e.g. from
+  cron, the script stops with an error unless you pass `--yes`, which also
+  skips the question for `--prune` deletions.
 - Hosts are matched to NPM by their exact set of domains. A new set is
   created; an existing one is updated when a field in the file differs. A
   host that only partly overlaps an NPM host is an error, so fix it in the

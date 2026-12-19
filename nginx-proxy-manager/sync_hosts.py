@@ -17,6 +17,9 @@ they differ; fields the file does not set (locations, advanced config...)
 are left as they are in NPM. Hosts in NPM that are not in the file are never
 touched, unless --prune is given.
 
+The plan is shown first and nothing is written to NPM until it is confirmed
+(--yes skips the question).
+
 --import goes the other way: it appends the NPM hosts missing from the file to
 it and changes nothing in NPM.
 
@@ -36,8 +39,13 @@ from typing import Any
 import click
 import httpx
 import yaml
+from rich import box
 from rich.console import Console
 from rich.markup import escape
+from rich.panel import Panel
+from rich.prompt import Confirm
+from rich.table import Table
+from rich.text import Text
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_FILE = SCRIPT_DIR / "proxy-hosts.yaml"
@@ -72,8 +80,8 @@ class SyncError(Exception):
 @dataclass
 class Plan:
     create: list[dict[str, Any]] = field(default_factory=list)
-    # (existing host, payload of changed fields, human-readable changes)
-    update: list[tuple[dict[str, Any], dict[str, Any], list[str]]] = field(default_factory=list)
+    # (existing host, payload of changed fields)
+    update: list[tuple[dict[str, Any], dict[str, Any]]] = field(default_factory=list)
     toggle: list[tuple[dict[str, Any], bool]] = field(default_factory=list)
     unchanged: list[dict[str, Any]] = field(default_factory=list)
     prune: list[dict[str, Any]] = field(default_factory=list)
@@ -293,13 +301,9 @@ def build_plan(entries: list[dict], existing: list[dict], certs: list, lists: li
             )
         claimed.add(host["id"])
 
-        changes, changed = [], {}
-        for key, value in payload.items():
-            if normalize(key, host.get(key)) != normalize(key, value):
-                changed[key] = value
-                changes.append(f"{key}: {host.get(key)!r} -> {value!r}")
+        changed = {k: v for k, v in payload.items() if normalize(k, host.get(k)) != normalize(k, v)}
         if changed:
-            plan.update.append((host, changed, changes))
+            plan.update.append((host, changed))
         if "enabled" in entry and bool(host.get("enabled")) != bool(entry["enabled"]):
             plan.toggle.append((host, bool(entry["enabled"])))
         if not changed and not ("enabled" in entry and bool(host.get("enabled")) != bool(entry["enabled"])):
@@ -311,20 +315,73 @@ def build_plan(entries: list[dict], existing: list[dict], certs: list, lists: li
 
 
 def show_plan(plan: Plan) -> None:
+    """Print a table of the hosts to write, then the unchanged ones."""
+    table = Table(title="Proxy host plan", title_style="bold", box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False)
+    table.add_column("Action", no_wrap=True)
+    table.add_column("Id", justify="right", no_wrap=True)
+    table.add_column("Domains", overflow="fold")
+    table.add_column("Details", overflow="fold")
+
+    def add(action: str, style: str, host: dict[str, Any], details: Text) -> None:
+        table.add_row(Text(action, style=style), str(host.get("id", "")),
+                      Text("\n".join(host["domain_names"])), details)
+
     for payload in plan.create:
-        target = f"{payload.get('forward_scheme', 'http')}://{payload['forward_host']}:{payload['forward_port']}"
-        console.print(f"[green]+ create[/green] {escape(', '.join(payload['domain_names']))} -> {escape(target)}")
-    for host, _, changes in plan.update:
-        console.print(f"[yellow]~ update[/yellow] {escape(', '.join(host['domain_names']))} (id {host['id']})")
-        for change in changes:
-            console.print(f"    {escape(change)}")
-    for host, enabled in plan.toggle:
-        verb = "enable" if enabled else "disable"
-        console.print(f"[yellow]~ {verb}[/yellow] {escape(', '.join(host['domain_names']))} (id {host['id']})")
+        details = Text(target(payload))
+        if not payload["_enabled"]:
+            details.append(" (disabled)", style="yellow")
+        add("+ create", "bold green", payload, details)
+    for host, changes in changes_by_host(plan):
+        details = Text("\n").join(
+            Text.assemble((f"{key}: ", "bold"), (repr(old), "red"), " → ", (repr(new), "green"))
+            for key, old, new in changes
+        )
+        add("~ change", "bold yellow", host, details)
+    for host in plan.prune:
+        add("- delete", "bold red", host, Text(target(host)))
+    if table.row_count:
+        console.print(table, soft_wrap=False)
+        console.print()
     for host in plan.unchanged:
         console.print(f"[dim]= unchanged {escape(', '.join(host['domain_names']))} (id {host['id']})[/dim]")
-    for host in plan.prune:
-        console.print(f"[red]- delete[/red] {escape(', '.join(host['domain_names']))} (id {host['id']})")
+
+
+def target(host: dict[str, Any]) -> str:
+    return f"{host.get('forward_scheme', 'http')}://{host['forward_host']}:{host['forward_port']}"
+
+
+def changes_by_host(plan: Plan) -> list[tuple[dict[str, Any], list[tuple[str, Any, Any]]]]:
+    """Each host to change with its (field, old, new) values, `enabled` included."""
+    hosts: dict[int, tuple[dict[str, Any], list[tuple[str, Any, Any]]]] = {}
+    for host, changed in plan.update:
+        hosts[host["id"]] = (host, [(key, host.get(key), value) for key, value in changed.items()])
+    for host, enabled in plan.toggle:
+        hosts.setdefault(host["id"], (host, []))[1].append(("enabled", not enabled, enabled))
+    return list(hosts.values())
+
+
+def confirm_plan(plan: Plan, url: str) -> bool:
+    """Ask before writing to NPM. The default answer is no."""
+    counts = (
+        ("create", "green", len(plan.create)),
+        ("change", "yellow", len(changes_by_host(plan))),
+        ("delete", "bold red", len(plan.prune)),
+    )
+    summary = Text("\n").join(
+        Text(f"{count} host{'s' if count != 1 else ''} to {verb}", style=style)
+        for verb, style, count in counts if count
+    )
+    console.print(
+        Panel(summary, title=Text(f"About to write to {url}"), expand=False,
+              border_style="red" if plan.prune else "yellow"),
+        soft_wrap=False,
+    )
+    if not sys.stdin.isatty():
+        raise SyncError("These changes need confirming, but there is no terminal to ask on. Pass --yes to apply them.")
+    try:
+        return Confirm.ask("Apply these changes?", console=console, default=False)
+    except EOFError:
+        return False
 
 
 def apply_plan(npm: Npm, plan: Plan) -> None:
@@ -334,7 +391,7 @@ def apply_plan(npm: Npm, plan: Plan) -> None:
         if not enabled:
             npm.post(f"/nginx/proxy-hosts/{created['id']}/disable")
         console.print(f"[green]created[/green] {escape(', '.join(payload['domain_names']))} (id {created['id']})")
-    for host, changed, _ in plan.update:
+    for host, changed in plan.update:
         npm.put(f"/nginx/proxy-hosts/{host['id']}", changed)
         console.print(f"[yellow]updated[/yellow] {escape(', '.join(host['domain_names']))} (id {host['id']})")
     for host, enabled in plan.toggle:
@@ -477,7 +534,7 @@ def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry
 @click.option("--import", "do_import", is_flag=True,
               help="Add NPM proxy hosts missing from the file to it; NPM is not changed.")
 @click.option("--prune", is_flag=True, help="Also delete NPM proxy hosts that are not in the file.")
-@click.option("-y", "--yes", is_flag=True, help="Don't ask before deleting with --prune.")
+@click.option("-y", "--yes", is_flag=True, help="Apply without asking for confirmation.")
 def main(config_file: Path, url: str, identity: str | None, secret: str | None,
          dry_run: bool, do_import: bool, prune: bool, yes: bool) -> None:
     """Create or update Nginx Proxy Manager proxy hosts from a YAML file."""
@@ -503,8 +560,9 @@ def main(config_file: Path, url: str, identity: str | None, secret: str | None,
         if dry_run:
             console.print("[dim]Dry run: nothing was written.[/dim]")
             return
-        if plan.prune and not yes:
-            click.confirm(f"Delete {len(plan.prune)} proxy host(s) that are not in the file?", abort=True)
+        if not yes and not confirm_plan(plan, url):
+            console.print("[yellow]Cancelled:[/yellow] nothing was written.")
+            sys.exit(1)
         apply_plan(npm, plan)
     except SyncError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")

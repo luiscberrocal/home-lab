@@ -40,7 +40,7 @@ just vpn-ip                           # must show the VPN's IP, not the ISP's
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
 just test [ip]                        # pihole only; also password, gravity
-just sync-hosts [--dry-run --import --prune]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
+just sync-hosts [--dry-run --import --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
@@ -164,6 +164,8 @@ Everything shares one host, so check for clashes before publishing a port:
 - Hosts match NPM by their exact set of domains; a partial overlap is an error.
   Only fields the YAML sets are compared and `PUT`, so UI-only settings
   survive, and unlisted NPM hosts are deleted only with `--prune`.
+- Any write to NPM needs a `y` at the prompt (default no); without a TTY the
+  script errors unless `--yes` is passed.
 - `--import` appends unlisted NPM hosts to the YAML as text (PyYAML would drop
   the comments) and never writes to NPM. Before writing, it checks that
   syncing the new entries would change nothing.
