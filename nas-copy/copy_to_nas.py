@@ -26,6 +26,7 @@ from pathlib import Path
 
 import click
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from rich.console import Console
 from rich.filesize import decimal
 from rich.markup import escape
@@ -250,7 +251,7 @@ def main(
 ) -> None:
     try:
         settings = Settings()
-    except ValidationError as exc:
+    except (SettingsError, ValidationError) as exc:
         raise click.ClickException(f"Invalid settings:\n{exc}") from exc
     source = source or settings.source
     destination = destination or settings.destination
