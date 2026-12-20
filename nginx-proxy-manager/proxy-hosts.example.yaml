@@ -1,0 +1,37 @@
+# Proxy hosts for `just sync-hosts`. Copy to proxy-hosts.yaml (git-ignored)
+# and edit. Hosts are matched to NPM by their domains: a new domain set is
+# created, an existing one is updated when a field set here differs. Fields
+# left out keep whatever NPM has (so tweaks made in the UI survive), and NPM
+# hosts that are not listed here are left alone unless you pass --prune.
+# --import appends the NPM hosts missing here (keep `hosts` the last key);
+# --import-all also updates the hosts listed here with NPM's values.
+
+# Applied to every host; a host can override any of them.
+defaults:
+  forward_scheme: http
+  # A certificate's name in NPM, one of its domains, its id, or none.
+  certificate: "*.example.com"
+  ssl_forced: true
+  http2_support: true
+  block_exploits: true
+  allow_websocket_upgrade: true
+  # hsts_enabled: false
+  # access_list: none          # an access list's name or id
+
+hosts:
+  - domains: jellyfin.example.com      # one domain or a list
+    forward_host: 192.168.1.10
+    forward_port: 8096
+
+  - domains: [vault.example.com]
+    forward_host: 192.168.1.10
+    forward_port: 1776
+
+  - domains: portainer.example.com
+    forward_scheme: https              # Portainer serves HTTPS itself
+    forward_host: 192.168.1.10
+    forward_port: 9443
+
+  # Other keys: enabled, hsts_subdomains, trust_forwarded_proto,
+  # caching_enabled, advanced_config (nginx snippet) and locations
+  # (a list of {path, forward_scheme, forward_host, forward_port}).
