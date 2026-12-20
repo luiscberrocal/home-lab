@@ -189,3 +189,9 @@ Vaultwarden runs from `vault/docker-compose.yml`, with its data in
 `vault/vw-data/` (git-ignored). Backups go to an encrypted restic
 repository: see [vault/README.md](vault/README.md) for setup, backup
 and restore (`just vault backup`, `just vault restore`).
+
+## Copying folders to the NAS
+
+`nas-copy/copy_to_nas.py` copies a folder from a Mac to a mounted NAS share,
+with a progress bar, and can resume after an interruption: see
+[nas-copy/README.md](nas-copy/README.md).
