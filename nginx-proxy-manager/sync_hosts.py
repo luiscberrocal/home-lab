@@ -21,10 +21,11 @@ The plan is shown first and nothing is written to NPM until it is confirmed
 (--yes skips the question).
 
 --import goes the other way: it appends the NPM hosts missing from the file to
-it and changes nothing in NPM.
+it and changes nothing in NPM. It shows the new entries and asks before
+writing the file.
 
 --import-all does that too, and also updates the entries already in the file
-with NPM's values. It shows a diff and asks before writing the file. Entries
+with NPM's values. It shows a diff and asks in the same way. Entries
 for hosts that NPM doesn't have are kept.
 
 --check only compares the two, NPM hosts missing from the file included, and
@@ -524,7 +525,7 @@ def match_hosts(existing: list[dict], entries: list[dict]) -> tuple[list[dict], 
     return missing, matched
 
 
-def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool) -> None:
+def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool, yes: bool) -> None:
     """Append the NPM hosts missing from the file to it. Never writes to NPM."""
     text = path.read_text() if path.is_file() else ""
     defaults, entries = parse_config(text, path)
@@ -550,10 +551,15 @@ def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry
             "`hosts` must be the last key and a block list (not `[]`); fix that or paste them by hand."
         )
 
+    console.print(addition.strip("\n"), markup=False)
+    console.print()
+    console.print(escape(f"{len(missing)} host(s) to add to {path}"))
     if dry_run:
-        console.print(addition.strip("\n"), markup=False)
-        console.print(f"[dim]Dry run: {len(missing)} host(s) to import, nothing was written.[/dim]")
+        console.print("[dim]Dry run: nothing was written.[/dim]")
         return
+    if not yes and not ask_to_apply():
+        console.print("[yellow]Cancelled:[/yellow] nothing was written.")
+        sys.exit(1)
     with path.open("a") as handle:
         handle.write(addition)
     for host in missing:
@@ -702,7 +708,7 @@ def main(config_file: Path, url: str, identity: str | None, secret: str | None,
         certs = npm.get("/nginx/certificates")
         lists = npm.get("/nginx/access-lists")
         if do_import:
-            import_hosts(config_file, existing, certs, lists, dry_run)
+            import_hosts(config_file, existing, certs, lists, dry_run, yes)
             return
         if import_all_hosts:
             import_all(config_file, existing, certs, lists, dry_run, yes)

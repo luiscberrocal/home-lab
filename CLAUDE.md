@@ -164,7 +164,7 @@ Everything shares one host, so check for clashes before publishing a port:
 - Hosts match NPM by their exact set of domains; a partial overlap is an error.
   Only fields the YAML sets are compared and `PUT`, so UI-only settings
   survive, and unlisted NPM hosts are deleted only with `--prune`.
-- Any write to NPM needs a `y` at the prompt (default no); without a TTY the
+- Any write to NPM or to the YAML needs a `y` at the prompt (default no); without a TTY the
   script errors unless `--yes` is passed.
 - `--check` is read-only and also reports hosts only NPM has (it plans with
   `prune=True`). Exit codes: 0 match, 3 differ, 1 error.

@@ -76,7 +76,7 @@ just sync-hosts --dry-run                      # show what would change
 just sync-hosts                                # show the plan, ask, then apply
 just sync-hosts --yes                          # apply without asking
 just sync-hosts --import --dry-run             # print NPM hosts missing from the file
-just sync-hosts --import                       # add them to the file
+just sync-hosts --import                       # show them, ask, then add them to the file
 just sync-hosts --import-all                   # also update hosts already in the file
 just sync-hosts --prune                        # also delete hosts not in the file
 ```
@@ -102,7 +102,8 @@ just sync-hosts --prune                        # also delete hosts not in the fi
   the file doesn't set are not compared. It can't be combined with
   `--import`, `--import-all`, `--prune` or `--yes`.
 - `--import` appends those hosts to the file (creating it if needed) and
-  changes nothing in NPM. Existing entries and comments stay as they are, and
+  changes nothing in NPM. It shows the new entries and asks before writing
+  (`--yes` skips the question). Existing entries and comments stay as they are, and
   settings that differ from `defaults` are written out, so the next sync
   doesn't change the imported hosts. A host that only partly overlaps an entry
   is skipped with a warning. `hosts` must be the last key in the file. It
