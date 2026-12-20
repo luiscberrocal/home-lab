@@ -65,6 +65,7 @@ class Plan:
     folders: list[Path] = field(default_factory=list)
     done_files: int = 0
     done_bytes: int = 0
+    kept: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -81,7 +82,7 @@ def check_destination(destination: Path) -> None:
         raise CopyError(f"Destination folder not found: {destination}")
 
 
-def build_plan(source: Path, target_root: Path, settings: Settings) -> Plan:
+def build_plan(source: Path, target_root: Path, settings: Settings, keep_newer: bool) -> Plan:
     """Compare both sides and list the files that still need copying."""
     plan = Plan()
 
@@ -123,9 +124,18 @@ def build_plan(source: Path, target_root: Path, settings: Settings) -> Plan:
                 ):
                     plan.done_files += 1
                     plan.done_bytes += stat.st_size
+                elif (
+                    keep_newer
+                    and existing
+                    and existing.st_mtime - stat.st_mtime > settings.mtime_tolerance
+                ):
+                    plan.kept.append(
+                        f"{path.relative_to(source)}"
+                        f" (NAS {decimal(existing.st_size)}, Mac {decimal(stat.st_size)})"
+                    )
                 else:
                     plan.items.append(Item(path, target, stat.st_size, existing is not None))
-            status.update(f"Scanning... {plan.done_files + len(plan.items):,} files")
+            status.update(f"Scanning... {plan.done_files + len(plan.kept) + len(plan.items):,} files")
     return plan
 
 
@@ -226,13 +236,26 @@ def print_problems(title: str, problems: list[str]) -> None:
 @click.argument("destination", required=False, type=click.Path(path_type=Path))
 @click.option("-n", "--dry-run", is_flag=True, help="List what would be copied, then stop.")
 @click.option("-y", "--yes", is_flag=True, help="Replace differing files on the NAS without asking.")
-def main(source: Path | None, destination: Path | None, dry_run: bool, yes: bool) -> None:
+@click.option(
+    "--keep-newer/--no-keep-newer",
+    default=None,
+    help="Keep a differing NAS file when it is newer. Default: NAS_COPY_KEEP_NEWER, else off.",
+)
+def main(
+    source: Path | None,
+    destination: Path | None,
+    dry_run: bool,
+    yes: bool,
+    keep_newer: bool | None,
+) -> None:
     try:
         settings = Settings()
     except ValidationError as exc:
         raise click.ClickException(f"Invalid settings:\n{exc}") from exc
     source = source or settings.source
     destination = destination or settings.destination
+    if keep_newer is None:
+        keep_newer = settings.keep_newer
     if not source or not destination:
         raise click.UsageError("Give SOURCE and DESTINATION, or set them in .env.")
     source, destination = source.expanduser().resolve(), destination.expanduser().resolve()
@@ -247,7 +270,7 @@ def main(source: Path | None, destination: Path | None, dry_run: bool, yes: bool
             raise CopyError("Source and destination overlap.")
 
         console.print(f"From [bold]{escape(str(source))}[/]\nTo   [bold]{escape(str(target_root))}[/]")
-        plan = build_plan(source, target_root, settings)
+        plan = build_plan(source, target_root, settings, keep_newer)
         check_destination(destination)
         replacing = sum(item.replaces for item in plan.items)
         console.print(f"Already on the NAS: {plan.done_files:,} files, {decimal(plan.done_bytes)}")
@@ -255,6 +278,8 @@ def main(source: Path | None, destination: Path | None, dry_run: bool, yes: bool
             f"To copy: {len(plan.items):,} files, {decimal(plan.pending_bytes)}"
             f" ({replacing:,} replace a different version)"
         )
+
+        print_problems("Keeping newer files on the NAS, check any that look too small", plan.kept)
 
         if dry_run:
             for item in plan.items:
@@ -283,7 +308,10 @@ def main(source: Path | None, destination: Path | None, dry_run: bool, yes: bool
     if failures or plan.problems:
         console.print("[red]Finished with problems.[/] Run it again to retry failed files.")
         sys.exit(1)
-    console.print("[green]Done. Every file is on the NAS.[/]")
+    if plan.kept:
+        console.print(f"[green]Done.[/] Kept {len(plan.kept):,} newer files on the NAS.")
+    else:
+        console.print("[green]Done. Every file is on the NAS.[/]")
 
 
 if __name__ == "__main__":

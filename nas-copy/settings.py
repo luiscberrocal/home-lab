@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     exclude: list[str] = [".DS_Store"]
     # Modified times this close count as equal; network shares round them.
     mtime_tolerance: float = Field(default=2.0, ge=0)
+    # Keep a differing NAS file when it is newer than the one on this Mac.
+    keep_newer: bool = False
     # How much to read and write at a time, in MiB.
     chunk_mib: int = Field(default=4, ge=1)
     # Extra attempts per file, and the wait between them in seconds.
