@@ -40,7 +40,7 @@ just vpn-ip                           # must show the VPN's IP, not the ISP's
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
 just test [ip]                        # pihole only; also password, gravity
-just sync-hosts [--check --dry-run --import --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
+just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
@@ -171,6 +171,9 @@ Everything shares one host, so check for clashes before publishing a port:
 - `--import` appends unlisted NPM hosts to the YAML as text (PyYAML would drop
   the comments) and never writes to NPM. Before writing, it checks that
   syncing the new entries would change nothing.
+- `--import-all` also updates existing entries. It splices the text at
+  `yaml.compose` marks to keep comments, never edits `defaults`, re-parses the
+  result to validate it, then shows a diff and asks before writing.
 - Field names come from NPM 2.17's OpenAPI schema (`GET /api/schema` on port
   81). The create/update bodies reject unknown keys (`additionalProperties:
   false`), so check that schema after an NPM upgrade.

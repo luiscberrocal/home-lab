@@ -23,6 +23,10 @@ The plan is shown first and nothing is written to NPM until it is confirmed
 --import goes the other way: it appends the NPM hosts missing from the file to
 it and changes nothing in NPM.
 
+--import-all does that too, and also updates the entries already in the file
+with NPM's values. It shows a diff and asks before writing the file. Entries
+for hosts that NPM doesn't have are kept.
+
 --check only compares the two, NPM hosts missing from the file included, and
 writes to neither. It exits with 0 if they match, 3 if they differ and 1 on
 an error.
@@ -33,6 +37,7 @@ Credentials come from NPM_URL, NPM_IDENTITY and NPM_SECRET (the folder's
 
 from __future__ import annotations
 
+import difflib
 import sys
 import textwrap
 from collections.abc import Callable
@@ -399,6 +404,10 @@ def confirm_plan(plan: Plan, url: str) -> bool:
               border_style="red" if plan.prune else "yellow"),
         soft_wrap=False,
     )
+    return ask_to_apply()
+
+
+def ask_to_apply() -> bool:
     if not sys.stdin.isatty():
         raise SyncError("These changes need confirming, but there is no terminal to ask on. Pass --yes to apply them.")
     try:
@@ -493,23 +502,33 @@ def entries_to_append(text: str, entries: list[dict[str, Any]]) -> str:
     return prefix + textwrap.indent("\n".join(blocks), " " * indent)
 
 
-def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool) -> None:
-    """Append the NPM hosts missing from the file to it. Never writes to NPM."""
-    text = path.read_text() if path.is_file() else ""
-    defaults, entries = parse_config(text, path)
-    listed = {domain: entry for entry in entries for domain in entry["domains"]}
+def match_hosts(existing: list[dict], entries: list[dict]) -> tuple[list[dict], list[tuple[int, dict]]]:
+    """NPM hosts missing from the file, and (entry index, host) for those in it.
 
-    missing = []
+    Hosts that only partly overlap an entry are in neither; a warning is printed.
+    """
+    listed = {domain: index for index, entry in enumerate(entries) for domain in entry["domains"]}
+    missing, matched = [], []
     for host in existing:
         domains = normalize("domain_names", host["domain_names"])
         shared = [d for d in domains if d in listed]
         if not shared:
             missing.append(host)
-        elif listed[shared[0]]["domains"] != domains:
+        elif entries[listed[shared[0]]]["domains"] == domains:
+            matched.append((listed[shared[0]], host))
+        else:
             err_console.print(
                 f"[yellow]skipped[/yellow] {escape(', '.join(domains))} (id {host['id']}): the file already "
                 f"lists {escape(', '.join(shared))} with a different set of domains."
             )
+    return missing, matched
+
+
+def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool) -> None:
+    """Append the NPM hosts missing from the file to it. Never writes to NPM."""
+    text = path.read_text() if path.is_file() else ""
+    defaults, entries = parse_config(text, path)
+    missing, _ = match_hosts(existing, entries)
     if not missing:
         console.print("Nothing to import.")
         return
@@ -541,6 +560,110 @@ def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry
         console.print(f"[green]imported[/green] {escape(', '.join(host['domain_names']))} (id {host['id']})")
 
 
+def entry_changes(host: dict[str, Any], entry: dict[str, Any], certs: list, lists: list) -> dict[str, Any]:
+    """The YAML keys to set on a (merged) entry so that it says what NPM has."""
+    desired_payload(entry, certs, lists)  # reject invalid values with a clear message
+    base = {"forward_scheme": "http", **entry}
+    return {
+        key: value
+        for key, value in host_to_entry(host, base, certs, lists).items()
+        if key != "domains" and (key not in REQUIRED_KEYS or value != normalize(key, entry[key]))
+    }
+
+
+def node_end(node: yaml.Node) -> int:
+    """Where a node's text ends, without the blank lines and comments after it."""
+    if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+        last = node.value[-1]
+        return node_end(last[1] if isinstance(last, tuple) else last)
+    text = node.start_mark.buffer[node.start_mark.pointer:node.end_mark.pointer]
+    return node.start_mark.index + len(text.rstrip())
+
+
+def edit_entries(text: str, changes: dict[int, dict[str, Any]]) -> str:
+    """Set keys on the entries with these indexes; all other text stays as it is."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    hosts = next(value for key, value in root.value if key.value == "hosts")
+    edits: list[tuple[int, int, str]] = []
+    for index, values in changes.items():
+        node = hosts.value[index]
+        present = {key.value: (key, value) for key, value in node.value}
+        indent = " " * node.value[0][0].start_mark.column
+        added = ""
+        for name, new in values.items():
+            dumped = yaml.dump({name: new}, Dumper=EntryDumper, allow_unicode=True, width=float("inf"))
+            block = textwrap.indent(dumped.rstrip("\n"), indent)
+            if name in present:
+                key, value = present[name]
+                edits.append((key.start_mark.index, node_end(value), block[len(indent):]))
+            else:  # unset, or inherited from `defaults`
+                added += "\n" + block
+        if added:
+            line_end = text.find("\n", node_end(node))
+            line_end = len(text) if line_end < 0 else line_end
+            edits.append((line_end, line_end, added))
+    for start, end, new_text in sorted(edits, reverse=True):
+        text = text[:start] + new_text + text[end:]
+    return text
+
+
+def import_all(path: Path, existing: list[dict], certs: list, lists: list, dry_run: bool, yes: bool) -> None:
+    """Make the file say what NPM has, for every NPM host. Never writes to NPM."""
+    text = path.read_text() if path.is_file() else ""
+    defaults, entries = parse_config(text, path)
+    missing, matched = match_hosts(existing, entries)
+    npm_domains = {d.lower() for host in existing for d in host["domain_names"]}
+    for entry in entries:
+        if npm_domains.isdisjoint(entry["domains"]):
+            console.print(f"[dim]kept {escape(', '.join(entry['domains']))}: only in the file[/dim]")
+
+    found = {index: entry_changes(host, entries[index], certs, lists) for index, host in matched}
+    changes = {index: values for index, values in found.items() if values}
+    if not missing and not changes:
+        console.print("Nothing to import.")
+        return
+
+    # Check the result before writing: the other entries must be intact, and
+    # the changed and new ones must say exactly what NPM has.
+    try:
+        new_text = edit_entries(text, changes) if changes else text
+        if missing:
+            new_text += entries_to_append(new_text, [host_to_entry(h, defaults, certs, lists) for h in missing])
+        new_defaults, after = parse_config(new_text, path)
+        pairs = [*matched, *enumerate(missing, start=len(entries))]
+        valid = (
+            new_defaults == defaults
+            and len(after) == len(entries) + len(missing)
+            and all(after[i] == entry for i, entry in enumerate(entries) if i not in changes)
+            and all(after[i]["domains"] == normalize("domain_names", host["domain_names"]) for i, host in pairs)
+            and not any(entry_changes(host, after[i], certs, lists) for i, host in pairs)
+        )
+    except (SyncError, yaml.YAMLError):
+        valid = False
+    if not valid:
+        raise SyncError(
+            f"{path} can't be updated safely, so it was not changed. `hosts` must be the last key and a "
+            "block list (not `[]`), with each host written as a block (not `{...}`)."
+        )
+
+    styles = {"+": "green", "-": "red", "@": "cyan"}
+    diff = difflib.unified_diff(text.splitlines(), new_text.splitlines(), f"{path.name} (now)",
+                                f"{path.name} (from NPM)", lineterm="")
+    for line in diff:
+        console.print(Text(line, style=styles.get(line[:1], "")))
+    console.print()
+    summary = f"{len(changes)} host(s) to update and {len(missing)} to add in {path}"
+    console.print(escape(summary))
+    if dry_run:
+        console.print("[dim]Dry run: nothing was written.[/dim]")
+        return
+    if not yes and not ask_to_apply():
+        console.print("[yellow]Cancelled:[/yellow] nothing was written.")
+        sys.exit(1)
+    path.write_text(new_text)
+    console.print(f"[green]Updated[/green] {escape(str(path))}")
+
+
 # ------------------------------------------------------------------------ CLI
 
 
@@ -558,25 +681,31 @@ def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry
               help="Compare the file with NPM and write nothing; exit with 3 if they differ.")
 @click.option("--import", "do_import", is_flag=True,
               help="Add NPM proxy hosts missing from the file to it; NPM is not changed.")
+@click.option("--import-all", "import_all_hosts", is_flag=True,
+              help="Like --import, but also update the hosts already in the file with NPM's values.")
 @click.option("--prune", is_flag=True, help="Also delete NPM proxy hosts that are not in the file.")
 @click.option("-y", "--yes", is_flag=True, help="Apply without asking for confirmation.")
 def main(config_file: Path, url: str, identity: str | None, secret: str | None,
-         dry_run: bool, check: bool, do_import: bool, prune: bool, yes: bool) -> None:
+         dry_run: bool, check: bool, do_import: bool, import_all_hosts: bool,
+         prune: bool, yes: bool) -> None:
     """Create or update Nginx Proxy Manager proxy hosts from a YAML file."""
-    if do_import and prune:
-        raise click.UsageError("--import and --prune can't be used together.")
-    if check and (do_import or prune or yes):
-        raise click.UsageError("--check can't be used with --import, --prune or --yes.")
+    if do_import + import_all_hosts + prune > 1:
+        raise click.UsageError("Use only one of --import, --import-all and --prune.")
+    if check and (do_import or import_all_hosts or prune or yes):
+        raise click.UsageError("--check can't be used with --import, --import-all, --prune or --yes.")
     try:
         if not identity or not secret:
             raise SyncError("Set NPM_IDENTITY and NPM_SECRET (in .env) or pass --identity/--secret.")
-        entries = [] if do_import else load_config(config_file)
+        entries = [] if do_import or import_all_hosts else load_config(config_file)
         npm = Npm(url, identity, secret)
         existing = npm.get("/nginx/proxy-hosts")
         certs = npm.get("/nginx/certificates")
         lists = npm.get("/nginx/access-lists")
         if do_import:
             import_hosts(config_file, existing, certs, lists, dry_run)
+            return
+        if import_all_hosts:
+            import_all(config_file, existing, certs, lists, dry_run, yes)
             return
         # A check also reports the hosts only NPM has, which are the ones --prune would delete.
         plan = build_plan(entries, existing, certs, lists, prune=prune or check)

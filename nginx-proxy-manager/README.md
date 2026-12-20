@@ -77,6 +77,7 @@ just sync-hosts                                # show the plan, ask, then apply
 just sync-hosts --yes                          # apply without asking
 just sync-hosts --import --dry-run             # print NPM hosts missing from the file
 just sync-hosts --import                       # add them to the file
+just sync-hosts --import-all                   # also update hosts already in the file
 just sync-hosts --prune                        # also delete hosts not in the file
 ```
 
@@ -99,13 +100,19 @@ just sync-hosts --prune                        # also delete hosts not in the fi
   tells scripts the result: `0` they match, `3` they differ, `1` an error
   (login failed, invalid file, a host that only partly overlaps...). Fields
   the file doesn't set are not compared. It can't be combined with
-  `--import`, `--prune` or `--yes`.
+  `--import`, `--import-all`, `--prune` or `--yes`.
 - `--import` appends those hosts to the file (creating it if needed) and
   changes nothing in NPM. Existing entries and comments stay as they are, and
   settings that differ from `defaults` are written out, so the next sync
   doesn't change the imported hosts. A host that only partly overlaps an entry
   is skipped with a warning. `hosts` must be the last key in the file. It
   can't be combined with `--prune`.
+- `--import-all` does the same and also updates the hosts already in the file
+  with NPM's values, including settings made in the UI that the file didn't
+  mention. It shows a diff and asks before writing (`--yes` skips the
+  question, `--dry-run` only shows the diff). `defaults`, comments and hosts
+  that are only in the file are kept; a value that differs from `defaults` is
+  set on the host itself. The file is git-ignored, so git can't undo it.
 
 The request fields follow NPM 2.17's API schema (`GET /api/schema` on port
 81). NPM rejects unknown fields, and this stack runs the `latest` image, so
