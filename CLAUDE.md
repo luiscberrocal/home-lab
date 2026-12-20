@@ -9,9 +9,10 @@ independent Docker Compose stack ("component"): `nginx-proxy-manager`,
 `pihole`, `portainer`, `homarr` (dashboard), `rustdesk` (RustDesk server),
 `vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
-application build, test suite or linter. `docs/homelab-design.html` is a
-standalone page describing the planned network (VLANs, Tailscale, NAS, build
-order), not the current state.
+application build or linter, and the only test suite is
+`nginx-proxy-manager/tests` (pytest, for `sync_hosts.py`).
+`docs/homelab-design.html` is a standalone page describing the planned network
+(VLANs, Tailscale, NAS, build order), not the current state.
 
 ## Commands
 
@@ -40,11 +41,12 @@ just vpn-ip                           # must show the VPN's IP, not the ISP's
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
 just test [ip]                        # pihole only; also password, gravity
+just test [pytest args]               # nginx-proxy-manager only: tests of sync_hosts.py
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
-uv run -q --script nginx-proxy-manager/sync_hosts.py --help
+uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
@@ -157,7 +159,7 @@ Everything shares one host, so check for clashes before publishing a port:
 
 ## NPM proxy host sync
 
-- `nginx-proxy-manager/sync_hosts.py` (PEP 723 `uv` script) applies the
+- `nginx-proxy-manager/scripts/sync_hosts.py` (PEP 723 `uv` script) applies the
   git-ignored `proxy-hosts.yaml` (template `proxy-hosts.example.yaml`) through
   NPM's REST API, logging in with `NPM_URL`/`NPM_IDENTITY`/`NPM_SECRET` from
   the folder's `.env`. The user must not have 2FA.
@@ -174,6 +176,9 @@ Everything shares one host, so check for clashes before publishing a port:
 - `--import-all` also updates existing entries. It splices the text at
   `yaml.compose` marks to keep comments, never edits `defaults`, re-parses the
   result to validate it, then shows a diff and asks before writing.
+- Tests live in `nginx-proxy-manager/tests` and run with `just test` from that
+  folder. `conftest.py` replaces `httpx.Client` with an in-memory `FakeNpm` for
+  every test, so they never reach the real NPM; add a test with each new flag.
 - Field names come from NPM 2.17's OpenAPI schema (`GET /api/schema` on port
   81). The create/update bodies reject unknown keys (`additionalProperties:
   false`), so check that schema after an NPM upgrade.

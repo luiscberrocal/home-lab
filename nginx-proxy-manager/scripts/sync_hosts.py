@@ -57,8 +57,8 @@ from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_FILE = SCRIPT_DIR / "proxy-hosts.yaml"
+COMPONENT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_FILE = COMPONENT_DIR / "proxy-hosts.yaml"
 
 # Fields the API accepts on create/update (NPM 2.17 schema), minus `meta`,
 # which holds NPM's own state, and `enabled`, which has its own endpoints.
@@ -676,7 +676,7 @@ def import_all(path: Path, existing: list[dict], certs: list, lists: list, dry_r
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
 @click.option(
     "-f", "--file", "config_file", type=click.Path(path_type=Path), default=DEFAULT_FILE,
-    show_default="proxy-hosts.yaml next to this script", help="Hosts file to apply.",
+    show_default="proxy-hosts.yaml in nginx-proxy-manager/", help="Hosts file to apply.",
 )
 @click.option("--url", envvar="NPM_URL", default="http://localhost:81", show_default=True,
               help="NPM admin URL (env NPM_URL).")

@@ -20,14 +20,15 @@ just up          # also down, restart, logs
 
 ## Proxy hosts as code
 
-`sync_hosts.py` creates and updates proxy hosts from `proxy-hosts.yaml`
+`scripts/sync_hosts.py` creates and updates proxy hosts from `proxy-hosts.yaml`
 through NPM's REST API, so the list of hosts can live in a file instead of
 only in the UI. It is a [uv](https://docs.astral.sh/uv/) script: its
 dependencies are declared inside the file.
 
 | File | Purpose |
 |---|---|
-| `sync_hosts.py` | Applies `proxy-hosts.yaml` to NPM, or imports NPM's hosts into it |
+| `scripts/sync_hosts.py` | Applies `proxy-hosts.yaml` to NPM, or imports NPM's hosts into it |
+| `tests/` | pytest tests for the script (`just test`) |
 | `proxy-hosts.example.yaml` | Template; copy to `proxy-hosts.yaml` (git-ignored, holds your domains and LAN IPs) |
 | `.env` | `NPM_URL`, `NPM_IDENTITY`, `NPM_SECRET` (see below) |
 
@@ -118,3 +119,14 @@ just sync-hosts --prune                        # also delete hosts not in the fi
 The request fields follow NPM 2.17's API schema (`GET /api/schema` on port
 81). NPM rejects unknown fields, and this stack runs the `latest` image, so
 if the script starts failing after an upgrade, compare it with that schema.
+
+### Tests
+
+```bash
+just test                 # all tests
+just test -k import_all   # extra arguments go to pytest
+```
+
+The tests run the script against a fake NPM kept in memory and temporary
+files, so they never touch the real NPM, `.env` or `proxy-hosts.yaml`. pytest
+and the script's own dependencies are installed by `uv` on the fly.

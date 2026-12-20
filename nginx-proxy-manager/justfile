@@ -34,4 +34,9 @@ logs:
 # Create/update proxy hosts from proxy-hosts.yaml (--check, --dry-run, --import, --import-all, --prune, --yes, --help)
 [no-exit-message]
 sync-hosts *args:
-    uv run -q --script sync_hosts.py {{ args }}
+    uv run -q --script scripts/sync_hosts.py {{ args }}
+
+# Run the sync script's tests; they use a fake NPM, never the real one (extra args go to pytest)
+[positional-arguments]
+test *args:
+    uv run -q --no-project --with pytest --with-requirements scripts/sync_hosts.py python -m pytest tests "$@"

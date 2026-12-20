@@ -152,7 +152,7 @@ Thumbs.db
 # ---------------------------------------------------------------------------
 nginx-proxy-manager/data/
 nginx-proxy-manager/letsencrypt/
-# Proxy host list for sync_hosts.py (your domains and LAN IPs)
+# Proxy host list for scripts/sync_hosts.py (your domains and LAN IPs)
 nginx-proxy-manager/proxy-hosts.yaml
 
 # ---------------------------------------------------------------------------
