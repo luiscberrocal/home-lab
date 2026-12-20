@@ -23,6 +23,10 @@ The plan is shown first and nothing is written to NPM until it is confirmed
 --import goes the other way: it appends the NPM hosts missing from the file to
 it and changes nothing in NPM.
 
+--check only compares the two, NPM hosts missing from the file included, and
+writes to neither. It exits with 0 if they match, 3 if they differ and 1 on
+an error.
+
 Credentials come from NPM_URL, NPM_IDENTITY and NPM_SECRET (the folder's
 .env when run through `just sync-hosts`). Template: proxy-hosts.example.yaml.
 """
@@ -68,6 +72,8 @@ NAMED_FIELDS = {"certificate": "certificate_id", "access_list": "access_list_id"
 LIST_FIELDS = ("locations",)
 HOST_KEYS = {"domains", "enabled", *BOOL_FIELDS, *SCALAR_FIELDS, *NAMED_FIELDS, *LIST_FIELDS}
 REQUIRED_KEYS = ("domains", "forward_host", "forward_port")
+# Exit code of --check when the file and NPM differ (1 is an error, 2 is click's usage error).
+EXIT_DIFFERENT = 3
 
 console = Console(highlight=False, soft_wrap=True)
 err_console = Console(stderr=True, highlight=False, soft_wrap=True)
@@ -314,10 +320,23 @@ def build_plan(entries: list[dict], existing: list[dict], certs: list, lists: li
     return plan
 
 
-def show_plan(plan: Plan) -> None:
-    """Print a table of the hosts to write, then the unchanged ones."""
-    table = Table(title="Proxy host plan", title_style="bold", box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False)
-    table.add_column("Action", no_wrap=True)
+def show_plan(plan: Plan, check: bool = False) -> None:
+    """Print a table of the hosts to write, then the unchanged ones.
+
+    With `check`, the same rows are worded as differences instead of actions.
+    """
+    if check:
+        title, column = "Differences (NPM → file)", "Status"
+        create, change, delete = "+ only in file", "~ differs", "- only in NPM"
+        legend = (("green", "only in the file"), ("yellow", "in both, but different"), ("red", "only in NPM"))
+        old_value, new_value = "NPM's value", "the file's value"
+    else:
+        title, column = "Proxy host plan", "Action"
+        create, change, delete = "+ create", "~ change", "- delete"
+        legend = (("green", "will be created"), ("yellow", "will be changed"), ("red", "will be deleted"))
+        old_value, new_value = "current value", "new value"
+    table = Table(title=title, title_style="bold", box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False)
+    table.add_column(column, no_wrap=True)
     table.add_column("Id", justify="right", no_wrap=True)
     table.add_column("Domains", overflow="fold")
     table.add_column("Details", overflow="fold")
@@ -330,16 +349,20 @@ def show_plan(plan: Plan) -> None:
         details = Text(target(payload))
         if not payload["_enabled"]:
             details.append(" (disabled)", style="yellow")
-        add("+ create", "bold green", payload, details)
+        add(create, "bold green", payload, details)
     for host, changes in changes_by_host(plan):
         details = Text("\n").join(
             Text.assemble((f"{key}: ", "bold"), (repr(old), "red"), " → ", (repr(new), "green"))
             for key, old, new in changes
         )
-        add("~ change", "bold yellow", host, details)
+        add(change, "bold yellow", host, details)
     for host in plan.prune:
-        add("- delete", "bold red", host, Text(target(host)))
+        add(delete, "bold red", host, Text(target(host)))
     if table.row_count:
+        console.print("Hosts:  " + ", ".join(f"[bold {color}]{color}[/] = {meaning}" for color, meaning in legend))
+        if plan.update or plan.toggle:
+            console.print(f"Values: [red]red[/] = {old_value}, [green]green[/] = {new_value}")
+        console.print()
         console.print(table, soft_wrap=False)
         console.print()
     for host in plan.unchanged:
@@ -531,15 +554,19 @@ def import_hosts(path: Path, existing: list[dict], certs: list, lists: list, dry
 @click.option("--identity", envvar="NPM_IDENTITY", help="NPM login email (env NPM_IDENTITY).")
 @click.option("--secret", envvar="NPM_SECRET", help="NPM password (env NPM_SECRET).")
 @click.option("-n", "--dry-run", is_flag=True, help="Show what would change; write nothing.")
+@click.option("--check", is_flag=True,
+              help="Compare the file with NPM and write nothing; exit with 3 if they differ.")
 @click.option("--import", "do_import", is_flag=True,
               help="Add NPM proxy hosts missing from the file to it; NPM is not changed.")
 @click.option("--prune", is_flag=True, help="Also delete NPM proxy hosts that are not in the file.")
 @click.option("-y", "--yes", is_flag=True, help="Apply without asking for confirmation.")
 def main(config_file: Path, url: str, identity: str | None, secret: str | None,
-         dry_run: bool, do_import: bool, prune: bool, yes: bool) -> None:
+         dry_run: bool, check: bool, do_import: bool, prune: bool, yes: bool) -> None:
     """Create or update Nginx Proxy Manager proxy hosts from a YAML file."""
     if do_import and prune:
         raise click.UsageError("--import and --prune can't be used together.")
+    if check and (do_import or prune or yes):
+        raise click.UsageError("--check can't be used with --import, --prune or --yes.")
     try:
         if not identity or not secret:
             raise SyncError("Set NPM_IDENTITY and NPM_SECRET (in .env) or pass --identity/--secret.")
@@ -551,9 +578,18 @@ def main(config_file: Path, url: str, identity: str | None, secret: str | None,
         if do_import:
             import_hosts(config_file, existing, certs, lists, dry_run)
             return
-        plan = build_plan(entries, existing, certs, lists, prune)
+        # A check also reports the hosts only NPM has, which are the ones --prune would delete.
+        plan = build_plan(entries, existing, certs, lists, prune=prune or check)
 
-        show_plan(plan)
+        show_plan(plan, check)
+        if check:
+            if plan.writes():
+                count = len(plan.create) + len(changes_by_host(plan)) + len(plan.prune)
+                hosts = "1 host differs" if count == 1 else f"{count} hosts differ"
+                console.print(f"[yellow]{hosts} between the file and NPM.[/yellow]")
+                sys.exit(EXIT_DIFFERENT)
+            console.print("[green]The file and NPM match.[/green]")
+            return
         if not plan.writes():
             console.print("Nothing to do.")
             return

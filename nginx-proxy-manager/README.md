@@ -71,6 +71,7 @@ above first.
 
 ```bash
 cp proxy-hosts.example.yaml proxy-hosts.yaml   # then edit it
+just sync-hosts --check                        # report differences between the file and NPM
 just sync-hosts --dry-run                      # show what would change
 just sync-hosts                                # show the plan, ask, then apply
 just sync-hosts --yes                          # apply without asking
@@ -93,6 +94,12 @@ just sync-hosts --prune                        # also delete hosts not in the fi
   `"*.example.com"`), its id, or `none`.
 - NPM hosts that aren't in the file are left alone unless you pass
   `--prune`.
+- `--check` compares the file with NPM and writes to neither. Unlike
+  `--dry-run`, it also reports hosts that are only in NPM, and its exit code
+  tells scripts the result: `0` they match, `3` they differ, `1` an error
+  (login failed, invalid file, a host that only partly overlaps...). Fields
+  the file doesn't set are not compared. It can't be combined with
+  `--import`, `--prune` or `--yes`.
 - `--import` appends those hosts to the file (creating it if needed) and
   changes nothing in NPM. Existing entries and comments stay as they are, and
   settings that differ from `defaults` are written out, so the next sync
