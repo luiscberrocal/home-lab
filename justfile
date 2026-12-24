@@ -37,6 +37,20 @@ pihole-test ip="192.168.68.106":
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
 
+homebox_dir := "homebox"
+
+# Start Homebox in the background
+homebox-up:
+    docker compose --project-directory {{homebox_dir}} up -d
+
+# Stop and remove the Homebox container (data is kept)
+homebox-down:
+    docker compose --project-directory {{homebox_dir}} down
+
+# Follow Homebox logs
+homebox-logs:
+    docker compose --project-directory {{homebox_dir}} logs -f --tail=100
+
 tailscale_dir := "tailscale"
 
 # Start Tailscale in the background
@@ -63,7 +77,7 @@ mod vault
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
 
-components := "media-server nginx-proxy-manager pihole portainer rustdesk tailscale vault"
+components := "homebox media-server nginx-proxy-manager pihole portainer rustdesk tailscale vault"
 
 # Show the current version of every component
 versions:

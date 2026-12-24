@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Configuration for a single-host Docker home lab. Each top-level folder is one
 independent Docker Compose stack ("component"): `nginx-proxy-manager`,
-`pihole`, `portainer`, `homarr` (dashboard), `rustdesk` (RustDesk server),
+`pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `rustdesk` (RustDesk server),
 `vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
 application build or linter, and the only test suite is
@@ -25,6 +25,7 @@ just npm-up                           # also npm-down, npm-logs (Nginx Proxy Man
 just pihole-up                        # also pihole-down, pihole-logs
 just pihole-test [ip]                 # dig: example.com resolves, doubleclick.net -> 0.0.0.0
 just homarr-up                        # also homarr-down, homarr-logs
+just homebox-up                       # also homebox-down, homebox-logs
 just vault backup [--init --check --no-prune]
 just vault restore [--list --snapshot ID --target DIR --in-place --yes]
 just versions                         # VERSION of every component
@@ -37,9 +38,9 @@ just init-env init-folders            # then edit .env before starting
 just up                               # also down, restart, vpn-logs
 just vpn-ip                           # must show the VPN's IP, not the ISP's
 
-# nginx-proxy-manager, pihole, portainer and homarr: same, from their folder
+# nginx-proxy-manager, pihole, portainer, homarr and homebox: same, from their folder
 just up                               # also down, restart, logs
-just init-env                         # not portainer; homarr's also generates SECRET_ENCRYPTION_KEY
+just init-env                         # not portainer; homarr's and homebox's also generate their secret
 just test [ip]                        # pihole only; also password, gravity
 just test [pytest args]               # nginx-proxy-manager only: tests of sync_hosts.py
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
@@ -50,13 +51,13 @@ uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
-  pihole fails without `PIHOLE_HOST_IP` and homarr without
-  `SECRET_ENCRYPTION_KEY`; the others only warn.
+  pihole fails without `PIHOLE_HOST_IP`, homarr without
+  `SECRET_ENCRYPTION_KEY` and homebox without `HBOX_AUTH_API_KEY_PEPPER`; the others only warn.
 - A `COMPOSE_FILE` exported in the shell overrides each folder's
   `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
   ... no such file`). Prefix compose and `just` commands with
   `env -u COMPOSE_FILE` when that happens. The nginx-proxy-manager, pihole,
-  portainer and homarr justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
+  portainer, homarr and homebox justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
   so their own recipes are immune; the root recipes and media-server are not.
 - Run the vault recipes **without** `sudo`; they call `sudo env "PATH=$PATH"`
   themselves so root finds `uv` and `restic`. `sudo just ...` fails.
@@ -67,10 +68,10 @@ uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
   `.env.example` (copied to a git-ignored `.env`), its own `VERSION` and
   `.bumpversion.toml`, and bind-mounted runtime data inside the folder
   (`data/`, `letsencrypt/`, `etc-pihole/`, `vw-data/`, `portainer_data/`,
-  `arr/`; homarr mounts `data/` at `/appdata`). That data is git-ignored in
+  `arr/`; homarr mounts `data/` at `/appdata`, homebox at `/data`). That data is git-ignored in
   its own `.gitignore` section; a new stack needs one too, because these
   folders hold databases and private keys.
-- The root `justfile` drives NPM, Pi-hole and Homarr with
+- The root `justfile` drives NPM, Pi-hole, Homarr and Homebox with
   `docker compose --project-directory <dir>`, loads `vault/justfile` as a
   module (`mod vault`, recipes run inside `vault/`), and lists components in
   `components := ...`. Add a new component to that list so `versions` sees it.
@@ -78,7 +79,7 @@ uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
   Except vault's, they are standalone, not root `mod`s: a module does not
   load its own folder's `.env`, and media-server's `ARR_ROOT` and pihole's
   `test` default (`PIHOLE_HOST_IP`) need it. The nginx-proxy-manager,
-  pihole, portainer and homarr ones set `fallback := true`, so root recipes
+  pihole, portainer, homarr and homebox ones set `fallback := true`, so root recipes
   (`versions`, `bump`, `pihole-test`...) still resolve from inside them.
 
 ## Versioning and releases
@@ -100,6 +101,7 @@ Everything shares one host, so check for clashes before publishing a port:
 | pihole | `${PIHOLE_HOST_IP}:53` tcp/udp, 8081 (web UI) |
 | portainer | 9443 |
 | homarr | 7575 (web UI) |
+| homebox | 3100 (web UI) |
 | rustdesk (host network) | 21115-21119 tcp, 21116/udp |
 | vault | 1776 |
 | media-server (on gluetun) | 9696, 7878, 8989, 6767, 8686, 8080, 6881 tcp/udp |
@@ -132,7 +134,8 @@ Everything shares one host, so check for clashes before publishing a port:
   full `<version>-ls<build>` tag; Gluetun: newest non-pre-release `vX.Y.Z`).
   When bumping a tag, also update the "Image versions" table and the pinned
   date in `media-server/README.md`. Homarr is also pinned to an exact
-  `vX.Y.Z` (it migrates its database in place on upgrade, with no rollback).
+  `vX.Y.Z` (it migrates its database in place on upgrade, with no rollback),
+  and so is Homebox (`X.Y.Z`, no `v` in the image tag).
   The other stacks currently use `latest`/`lts`.
 
 ## vault backup/restore scripts
