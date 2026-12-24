@@ -1,0 +1,40 @@
+# Homebox recipes. Run from this folder: `just <recipe>`.
+# Standalone, not a root `mod`: a module would not load this folder's .env.
+# `fallback` lets root recipes (just versions, just bump ...) run from here too.
+set dotenv-load
+set fallback := true
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Use this folder's compose file even if COMPOSE_FILE is set in the shell
+export COMPOSE_FILE := "docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Create .env from .env.example with a new HBOX_AUTH_API_KEY_PEPPER (never overwrites an existing .env)
+init-env:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f .env ]; then
+        echo ".env already exists, left unchanged (changing the pepper invalidates issued API keys)"
+        exit 0
+    fi
+    key="$(openssl rand -hex 32)"
+    (umask 077 && sed "s/^HBOX_AUTH_API_KEY_PEPPER=.*/HBOX_AUTH_API_KEY_PEPPER=${key}/" .env.example > .env)
+    echo "Created .env with a new HBOX_AUTH_API_KEY_PEPPER. Keep a copy with your backups."
+
+# Start Homebox in the background
+up:
+    docker compose up -d
+
+# Stop and remove the Homebox container (data is kept)
+down:
+    docker compose down
+
+# Stop Homebox, then start it again
+restart: down up
+
+# Follow Homebox logs
+logs:
+    docker compose logs -f --tail=100
