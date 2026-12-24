@@ -189,3 +189,31 @@ Vaultwarden runs from `vault/docker-compose.yml`, with its data in
 `vault/vw-data/` (git-ignored). Backups go to an encrypted restic
 repository: see [vault/README.md](vault/README.md) for setup, backup
 and restore (`just vault backup`, `just vault restore`).
+
+## Home inventory: Homebox
+
+Homebox keeps track of what you own: items, locations, warranties, receipts
+and printable QR labels.
+
+```bash
+cd homebox
+just init-env          # creates .env with a random API key pepper
+just up
+```
+
+- Open `http://<host>:3100` and register. Then set
+  `HBOX_OPTIONS_ALLOW_REGISTRATION=false` in `.env` and run `just up` again,
+  so nobody else on the LAN can create an account.
+- For HTTPS, add a proxy host in NPM (`homebox.home.example.com` → the host's
+  IP, port `3100`, **Websockets Support** on) and set `HBOX_OPTIONS_HOSTNAME`
+  to that name. Do this before printing QR labels, because they contain the
+  URL.
+- `homebox/data` holds the database and attachments and is git-ignored. Back
+  it up together with `.env`, with the container stopped (`just down`), and
+  always before bumping the image tag.
+
+## Copying folders to the NAS
+
+`nas-copy/copy_to_nas.py` copies a folder from a Mac to a mounted NAS share,
+with a progress bar, and can resume after an interruption: see
+[nas-copy/README.md](nas-copy/README.md).

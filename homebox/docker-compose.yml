@@ -1,0 +1,27 @@
+# Homebox - home inventory (items, locations, warranties, receipts, labels).
+# Docs: https://homebox.software/en/quick-start/install/
+services:
+  homebox:
+    # Pinned to an exact release: Homebox migrates its database in place on
+    # upgrade. Back up data/ and read the release notes before bumping:
+    # https://github.com/sysadminsmedia/homebox/releases
+    image: ghcr.io/sysadminsmedia/homebox:0.27.1
+    container_name: homebox
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Panama}
+      # Hashes the stored API keys. Homebox refuses to start if it is shorter
+      # than 32 characters; changing it invalidates every issued API key.
+      HBOX_AUTH_API_KEY_PEPPER: ${HBOX_AUTH_API_KEY_PEPPER:?set HBOX_AUTH_API_KEY_PEPPER in .env}
+      # Set to false in .env once your accounts exist.
+      HBOX_OPTIONS_ALLOW_REGISTRATION: ${HBOX_OPTIONS_ALLOW_REGISTRATION:-true}
+      HBOX_OPTIONS_ALLOW_ANALYTICS: "false"
+      # Behind Nginx Proxy Manager: use its forwarded headers, and this
+      # hostname in links and QR labels.
+      HBOX_OPTIONS_TRUST_PROXY: "true"
+      HBOX_OPTIONS_HOSTNAME: ${HBOX_OPTIONS_HOSTNAME:-}
+      HBOX_WEB_MAX_UPLOAD_SIZE: ${HBOX_WEB_MAX_UPLOAD_SIZE:-50}   # MB per file
+    volumes:
+      - ./data:/data   # SQLite database (homebox.db) and attachments
+    ports:
+      - "3100:7745"   # Web UI

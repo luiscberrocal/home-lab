@@ -182,6 +182,11 @@ portainer/portainer_data/
 homarr/data/
 
 # ---------------------------------------------------------------------------
+# Homebox runtime data (SQLite database and attachments)
+# ---------------------------------------------------------------------------
+homebox/data/
+
+# ---------------------------------------------------------------------------
 # RustDesk server runtime data (contains the server's private key)
 # ---------------------------------------------------------------------------
 rustdesk/data/
