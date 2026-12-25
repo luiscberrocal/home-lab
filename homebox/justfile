@@ -38,3 +38,8 @@ restart: down up
 # Follow Homebox logs
 logs:
     docker compose logs -f --tail=100
+
+# Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv.
+# Shrink stored photos as root, keeping the originals (flags: --dry-run, --max-size N, --quality N, --strip-gps, --restore, --yes)
+optimize-photos *flags:
+    sudo env "PATH=$PATH" uv run -q --script scripts/optimize_photos.py {{flags}}

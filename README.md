@@ -211,6 +211,11 @@ just up
 - `homebox/data` holds the database and attachments and is git-ignored. Back
   it up together with `.env`, with the container stopped (`just down`), and
   always before bumping the image tag.
+- `just optimize-photos --dry-run` shows how much space shrinking the stored
+  JPEG photos to 2048 px would save; without the flag it asks, then does it.
+  Homebox can stay running. Originals are saved in the git-ignored
+  `homebox/photo-originals`, and `just optimize-photos --restore` puts them
+  back. Add `--strip-gps` to remove the location from the photos it shrinks.
 
 ## Copying folders to the NAS
 

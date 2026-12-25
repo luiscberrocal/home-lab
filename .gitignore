@@ -185,6 +185,8 @@ homarr/data/
 # Homebox runtime data (SQLite database and attachments)
 # ---------------------------------------------------------------------------
 homebox/data/
+# Originals saved by scripts/optimize_photos.py
+homebox/photo-originals/
 
 # ---------------------------------------------------------------------------
 # RustDesk server runtime data (contains the server's private key)
