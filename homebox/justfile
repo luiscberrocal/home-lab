@@ -39,6 +39,11 @@ restart: down up
 logs:
     docker compose logs -f --tail=100
 
+# Run the scripts' tests; they use a fake Homebox, Gemini and data folder, never the real ones (extra args go to pytest)
+[positional-arguments]
+test *args:
+    uv run -q --no-project --with pytest --with-requirements scripts/import_photos.py --with-requirements scripts/optimize_photos.py python -m pytest tests "$@"
+
 # Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv.
 # Shrink stored photos as root, keeping the originals (flags: --dry-run, --max-size N, --quality N, --strip-gps, --restore, --yes)
 optimize-photos *flags:

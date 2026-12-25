@@ -9,8 +9,9 @@ independent Docker Compose stack ("component"): `nginx-proxy-manager`,
 `pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `rustdesk` (RustDesk server),
 `vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
-application build or linter, and the only test suite is
-`nginx-proxy-manager/tests` (pytest, for `sync_hosts.py`).
+application build or linter. The test suites are `nginx-proxy-manager/tests`
+(pytest, for `sync_hosts.py`) and `homebox/tests` (pytest, for both homebox
+scripts).
 `docs/homelab-design.html` is a standalone page describing the planned network
 (VLANs, Tailscale, NAS, build order), not the current state.
 
@@ -42,7 +43,7 @@ just vpn-ip                           # must show the VPN's IP, not the ISP's
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's and homebox's also generate their secret
 just test [ip]                        # pihole only; also password, gravity
-just test [pytest args]               # nginx-proxy-manager only: tests of sync_hosts.py
+just test [pytest args]               # nginx-proxy-manager and homebox: tests of their scripts
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 just import-photos DIR -l LOCATION [--dry-run --no-ai --yes]  # homebox only: one item per photo, via Gemini
 
@@ -207,3 +208,9 @@ Everything shares one host, so check for clashes before publishing a port:
 - Gemini goes through the `google-genai` SDK with a pydantic response schema;
   tags it proposes are filtered to Homebox's existing tags. Photos sent and
   uploaded are re-encoded JPEGs with no EXIF (no GPS).
+- Tests: `homebox/tests`, run with `just test` from `homebox/`. `conftest.py`
+  swaps `httpx.Client` for an in-memory `FakeHomebox` (which, like the real
+  0.27, drops `fields` on create and hides archived items from search),
+  points `ENV_FILE` at a missing file so the real `.env` is never read, and
+  `test_recognizer.py` fakes `genai.Client`. `optimize_photos.py` tests build
+  their own `homebox.db` and files in a temp dir. Add a test with each new flag.
