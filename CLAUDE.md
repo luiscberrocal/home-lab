@@ -6,11 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Configuration for a single-host Docker home lab. Each top-level folder is one
 independent Docker Compose stack ("component"): `nginx-proxy-manager`,
-`pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `rustdesk` (RustDesk server),
+`pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `ollama` (local AI models), `rustdesk` (RustDesk server),
 `vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
-application build or linter, and the only test suite is
-`nginx-proxy-manager/tests` (pytest, for `sync_hosts.py`).
+application build or linter. The test suites are `nginx-proxy-manager/tests`
+(pytest, for `sync_hosts.py`) and `homebox/tests` (pytest, for both homebox
+scripts).
 `docs/homelab-design.html` is a standalone page describing the planned network
 (VLANs, Tailscale, NAS, build order), not the current state.
 
@@ -26,6 +27,7 @@ just pihole-up                        # also pihole-down, pihole-logs
 just pihole-test [ip]                 # dig: example.com resolves, doubleclick.net -> 0.0.0.0
 just homarr-up                        # also homarr-down, homarr-logs
 just homebox-up                       # also homebox-down, homebox-logs
+just ollama-up                        # also ollama-down, ollama-logs
 just vault backup [--init --check --no-prune]
 just vault restore [--list --snapshot ID --target DIR --in-place --yes]
 just versions                         # VERSION of every component
@@ -38,16 +40,19 @@ just init-env init-folders            # then edit .env before starting
 just up                               # also down, restart, vpn-logs
 just vpn-ip                           # must show the VPN's IP, not the ISP's
 
-# nginx-proxy-manager, pihole, portainer, homarr and homebox: same, from their folder
+# nginx-proxy-manager, pihole, portainer, homarr, homebox and ollama: same, from their folder
 just up                               # also down, restart, logs
 just init-env                         # not portainer; homarr's and homebox's also generate their secret
 just test [ip]                        # pihole only; also password, gravity
-just test [pytest args]               # nginx-proxy-manager only: tests of sync_hosts.py
+just test [pytest args]               # nginx-proxy-manager and homebox: tests of their scripts
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
+just import-photos [DIR|ZIP|PHOTO...] [-l LOCATION --provider gemini|ollama --dry-run --no-ai --yes]  # homebox only: one item per photo; asks what's missing
+just pull [MODEL]                     # ollama only: download a model (default: the import's vision model); also models, rm
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
 uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
+uv run -q --script homebox/scripts/import_photos.py --help
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
@@ -57,7 +62,7 @@ uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
   `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
   ... no such file`). Prefix compose and `just` commands with
   `env -u COMPOSE_FILE` when that happens. The nginx-proxy-manager, pihole,
-  portainer, homarr and homebox justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
+  portainer, homarr, homebox and ollama justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
   so their own recipes are immune; the root recipes and media-server are not.
 - Run the vault recipes **without** `sudo`; they call `sudo env "PATH=$PATH"`
   themselves so root finds `uv` and `restic`. `sudo just ...` fails.
@@ -79,7 +84,7 @@ uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
   Except vault's, they are standalone, not root `mod`s: a module does not
   load its own folder's `.env`, and media-server's `ARR_ROOT` and pihole's
   `test` default (`PIHOLE_HOST_IP`) need it. The nginx-proxy-manager,
-  pihole, portainer, homarr and homebox ones set `fallback := true`, so root recipes
+  pihole, portainer, homarr, homebox and ollama ones set `fallback := true`, so root recipes
   (`versions`, `bump`, `pihole-test`...) still resolve from inside them.
 
 ## Versioning and releases
@@ -102,6 +107,7 @@ Everything shares one host, so check for clashes before publishing a port:
 | portainer | 9443 |
 | homarr | 7575 (web UI) |
 | homebox | 3100 (web UI) |
+| ollama | `${OLLAMA_BIND}:11434` (API, no auth: LAN only, no NPM host) |
 | rustdesk (host network) | 21115-21119 tcp, 21116/udp |
 | vault | 1776 |
 | media-server (on gluetun) | 9696, 7878, 8989, 6767, 8686, 8080, 6881 tcp/udp |
@@ -135,7 +141,8 @@ Everything shares one host, so check for clashes before publishing a port:
   When bumping a tag, also update the "Image versions" table and the pinned
   date in `media-server/README.md`. Homarr is also pinned to an exact
   `vX.Y.Z` (it migrates its database in place on upgrade, with no rollback),
-  and so is Homebox (`X.Y.Z`, no `v` in the image tag).
+  and so is Homebox (`X.Y.Z`, no `v` in the image tag), and Ollama
+  (`X.Y.Z`, never an `-rc` or `-rocm` tag; models in `data/` survive upgrades).
   The other stacks currently use `latest`/`lts`.
 
 ## vault backup/restore scripts
@@ -185,3 +192,54 @@ Everything shares one host, so check for clashes before publishing a port:
 - Field names come from NPM 2.17's OpenAPI schema (`GET /api/schema` on port
   81). The create/update bodies reject unknown keys (`additionalProperties:
   false`), so check that schema after an NPM upgrade.
+
+## Homebox photo import
+
+- `homebox/scripts/import_photos.py` (PEP 723 `uv` script, runs as the user:
+  it goes through the API, unlike `optimize_photos.py`) reads `HOMEBOX_*`,
+  `GEMINI_*` and `OLLAMA_*` settings from the environment or `homebox/.env`. The recipe is
+  `[no-cd]`, so photo paths are relative to the caller's folder.
+- Homebox 0.27 calls items and locations "entities" (`/api/v1/entities`,
+  location = `parentId`) and labels "tags". API keys go in
+  `Authorization: Bearer hb_...`.
+- Idempotency: each created item gets a custom text field `Photo SHA-256` with
+  the hash of the *original* file (so resize settings don't matter). Lookup is
+  `GET /entities?q=<hash>&includeArchived=true` (undocumented flag; without it
+  archived items are invisible), then an exact compare of the field. An item
+  with the hash but no photo gets the photo uploaded instead of a duplicate.
+- `POST /entities` silently drops `fields` and `notes`, so the hash is written
+  by a `PUT` right after the create; if that PUT fails the item is deleted.
+- Sources: folders (no subfolders), photo files and `.zip` files (every
+  folder inside, `__MACOSX`/hidden entries skipped, read in memory, nothing
+  extracted). The hash is of the photo's bytes, so the same photo from a zip
+  and from a folder is one item. Flow: `plan()` hashes and looks up every
+  photo first, `show_plan()` prints the "Import plan" panel, then "Start
+  import?" (skipped with `--yes`/`--dry-run`), then the per-photo review.
+  Without PHOTOS or `-l` it asks for them (needs a terminal). All output uses
+  the `THEME` styles and the `say()`/`panel()` helpers; keep new output on them.
+- Gemini model names change: Google retires models (`gemini-flash-latest` and
+  `gemini-2.5-flash` give 404 for new keys as of 2026-12), so a 404 error lists
+  the key's current Flash models. Default `gemini-3.5-flash`; calls time out
+  after 2 minutes; 429/500/503/504 and timeouts are retried 3 times.
+- `--provider` (or `HOMEBOX_IMPORT_PROVIDER`; default `gemini`) picks the
+  recognizer: `Recognizer` (Gemini) or `OllamaRecognizer`. Both have
+  `brand` and `identify(jpeg, location, tags) -> Proposal` and share
+  `recognition_prompt()`; `--model` falls back to `GEMINI_MODEL` or
+  `OLLAMA_MODEL` by provider. Ollama is plain `httpx` on `POST /api/chat`
+  (`format` = the `Proposal` JSON schema, base64 image, no streaming), with
+  a 10-minute timeout and no timeout retry (CPU-only hosts are slow); bad
+  JSON is asked again once. `check()` (`GET /api/tags`) runs after `plan()`,
+  before the plan is shown, and only if a photo is new, so a stopped server or an unpulled model fails before anything is created.
+  Default `qwen3-vl:8b-instruct` (an instruct, not a thinking, variant).
+- Gemini goes through the `google-genai` SDK with a pydantic response schema;
+  tags it proposes are filtered to Homebox's existing tags. Photos sent and
+  uploaded are re-encoded JPEGs with no EXIF (no GPS).
+- Tests: `homebox/tests`, run with `just test` from `homebox/`. `conftest.py`
+  swaps `httpx.Client` for an in-memory `FakeHomebox` (which, like the real
+  0.27, drops `fields` on create and hides archived items from search),
+  points `ENV_FILE` at a missing file so the real `.env` is never read, and
+  `test_recognizer.py` fakes `genai.Client`. Requests to host `ollama.test`
+  go to `FakeOllama` instead (`ollama` fixture, used by `test_ollama.py`).
+  `test_zip_and_wizard.py` covers
+  zips, the plan and the wizard. `optimize_photos.py` tests build
+  their own `homebox.db` and files in a temp dir. Add a test with each new flag.

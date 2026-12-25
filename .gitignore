@@ -189,6 +189,11 @@ homebox/data/
 homebox/photo-originals/
 
 # ---------------------------------------------------------------------------
+# Ollama runtime data (pulled models and the server's private key)
+# ---------------------------------------------------------------------------
+ollama/data/
+
+# ---------------------------------------------------------------------------
 # RustDesk server runtime data (contains the server's private key)
 # ---------------------------------------------------------------------------
 rustdesk/data/

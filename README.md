@@ -217,6 +217,40 @@ just up
   `homebox/photo-originals`, and `just optimize-photos --restore` puts them
   back. Add `--strip-gps` to remove the location from the photos it shrinks.
 
+## Local AI models: Ollama
+
+Ollama runs AI models on the host. Homebox's photo import can use a vision
+model from it instead of Google Gemini: no quota, and no photo leaves the
+network. It is much slower without a GPU.
+
+```bash
+cd ollama
+just init-env          # creates .env; OLLAMA_BIND picks who can reach the API
+just up
+just pull              # the import's vision model, qwen3-vl:8b-instruct (about 6 GB)
+```
+
+Then, from `homebox/`:
+
+```bash
+just import-photos ~/Pictures/garage -l Garage --provider ollama
+```
+
+or set `HOMEBOX_IMPORT_PROVIDER=ollama` in `homebox/.env`. When the import runs
+on another machine, set `OLLAMA_URL=http://<host>:11434` there.
+
+- The API on port 11434 has **no authentication**: anyone who reaches it can
+  run, pull and delete models. Keep it on the LAN, with no NPM proxy host and
+  no router port; set `OLLAMA_BIND=127.0.0.1` if only the host uses it.
+- The 8b model needs about 8 GB of free RAM. On a smaller or CPU-only host use
+  `qwen3-vl:4b-instruct` (about 3 GB): `just pull qwen3-vl:4b-instruct` and set
+  `OLLAMA_MODEL` in `homebox/.env` (or pass `--model`). A smaller `--max-size`
+  (e.g. 1024) also speeds it up.
+- For an NVIDIA GPU, install the NVIDIA Container Toolkit and uncomment the
+  `deploy:` block in `ollama/docker-compose.yml`.
+- `just models` lists the pulled and loaded models, `just rm MODEL` deletes
+  one. `ollama/data` holds the models and is git-ignored.
+
 ## Copying folders to the NAS
 
 `nas-copy/copy_to_nas.py` copies a folder from a Mac to a mounted NAS share,

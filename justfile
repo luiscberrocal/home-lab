@@ -51,6 +51,20 @@ homebox-down:
 homebox-logs:
     docker compose --project-directory {{homebox_dir}} logs -f --tail=100
 
+ollama_dir := "ollama"
+
+# Start Ollama in the background
+ollama-up:
+    docker compose --project-directory {{ollama_dir}} up -d
+
+# Stop and remove the Ollama container (pulled models are kept)
+ollama-down:
+    docker compose --project-directory {{ollama_dir}} down
+
+# Follow Ollama logs
+ollama-logs:
+    docker compose --project-directory {{ollama_dir}} logs -f --tail=100
+
 tailscale_dir := "tailscale"
 
 # Start Tailscale in the background
@@ -77,7 +91,7 @@ mod vault
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
 
-components := "homebox media-server nginx-proxy-manager pihole portainer rustdesk tailscale vault"
+components := "homebox media-server nginx-proxy-manager ollama pihole portainer rustdesk tailscale vault"
 
 # Show the current version of every component
 versions:
