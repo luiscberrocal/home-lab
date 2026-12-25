@@ -520,7 +520,7 @@ class Recognizer:
                 )
                 break
             except errors.APIError as exc:
-                if exc.code in (429, 500, 503) and attempt < 3:
+                if exc.code in (429, 500, 503, 504) and attempt < 3:
                     wait = 20 * (attempt + 1)
                     say("warn", f"Gemini returned {exc.code}, retrying in {wait}s...")
                     time.sleep(wait)

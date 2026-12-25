@@ -216,7 +216,7 @@ Everything shares one host, so check for clashes before publishing a port:
 - Gemini model names change: Google retires models (`gemini-flash-latest` and
   `gemini-2.5-flash` give 404 for new keys as of 2026-12), so a 404 error lists
   the key's current Flash models. Default `gemini-3.5-flash`; calls time out
-  after 2 minutes; 429/500/503 and timeouts are retried 3 times.
+  after 2 minutes; 429/500/503/504 and timeouts are retried 3 times.
 - Gemini goes through the `google-genai` SDK with a pydantic response schema;
   tags it proposes are filtered to Homebox's existing tags. Photos sent and
   uploaded are re-encoded JPEGs with no EXIF (no GPS).

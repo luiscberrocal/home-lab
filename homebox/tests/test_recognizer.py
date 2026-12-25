@@ -81,6 +81,14 @@ def test_retries_rate_limits_and_server_errors(client):
     assert len(client.models.requests) == 3
 
 
+def test_retries_deadline_expired(client):
+    client.models.responses = [api_error(504),
+                               SimpleNamespace(parsed=import_photos.Proposal(name="Cable"), text="")]
+
+    assert identify().name == "Cable"
+    assert len(client.models.requests) == 2
+
+
 def test_quota_still_exhausted_after_retries(client):
     client.models.responses = [api_error(429)] * 4
 
