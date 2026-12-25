@@ -50,7 +50,7 @@ optimize-photos *flags:
     sudo env "PATH=$PATH" uv run -q --script scripts/optimize_photos.py {{flags}}
 
 # Paths are relative to where you run just (no-cd), e.g. `just import-photos ~/Pictures/garage -l Garage`.
-# Create one item per photo in a location, identified by Gemini, after you confirm each (flags: -l LOCATION, --dry-run, --no-ai, --max-size N, --quality N, --model M, --yes)
+# Create one item per photo (folders, photos or .zip files) in a location, identified by Gemini; with no args it asks (flags: -l LOCATION, --dry-run, --no-ai, --max-size N, --quality N, --model M, --yes)
 [no-cd]
 [positional-arguments]
 import-photos *args:

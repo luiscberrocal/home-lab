@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import click
+import httpx
 import pytest
 from google import genai
 from google.genai import errors
@@ -30,7 +31,7 @@ def client(monkeypatch: pytest.MonkeyPatch):
     """Make Recognizer use a fake genai.Client whose answers the test sets."""
     fake = SimpleNamespace(models=FakeModels([]), api_key=None)
 
-    def make(api_key: str):
+    def make(api_key: str, http_options=None):
         fake.api_key = api_key
         return fake
 
@@ -94,3 +95,33 @@ def test_other_errors_are_not_retried(client):
     with pytest.raises(click.ClickException, match="Gemini error 400"):
         identify()
     assert len(client.models.requests) == 1
+
+
+def test_unknown_model_lists_the_ones_this_key_has(client):
+    client.models.responses = [api_error(404)]
+    client.models.list = lambda: [
+        SimpleNamespace(name="models/gemini-9-flash", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/gemini-9-flash-image", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/gemini-9-pro", supported_actions=["generateContent"]),
+        SimpleNamespace(name="models/embed-flash", supported_actions=["embedContent"]),
+    ]
+
+    with pytest.raises(click.ClickException, match=r"no model 'gemini-test'.*one of: gemini-9-flash$"):
+        identify()
+
+
+def test_timeouts_are_retried_then_reported(client):
+    client.models.responses = [httpx.ReadTimeout("slow")] * 4
+
+    with pytest.raises(click.ClickException, match="Gemini did not answer"):
+        identify()
+    assert len(client.models.requests) == 4
+
+
+def test_client_has_a_timeout(client, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(genai, "Client", lambda api_key, http_options: seen.update(opts=http_options) or client)
+
+    import_photos.Recognizer("k", "m")
+
+    assert seen["opts"].timeout == import_photos.GEMINI_TIMEOUT_MS

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 from pathlib import Path
 
 import httpx
@@ -24,6 +25,13 @@ def field(item: dict, name: str) -> str | None:
     return import_photos.field_value(item, name)
 
 
+def count(out: str, label: str) -> int:
+    """The number next to `label` in the last panel that shows it."""
+    found = re.findall(rf"{re.escape(label)}\s+(\d+)", out)
+    assert found, f"no {label!r} in:\n{out}"
+    return int(found[-1])
+
+
 # ---------------------------------------------------------------------------
 # Creating items
 # ---------------------------------------------------------------------------
@@ -33,7 +41,7 @@ def test_creates_one_item_per_photo_with_hash_and_photo(run, homebox: FakeHomebo
     result = run(str(photos), "-l", "Garage", "--no-ai", "--yes")
 
     assert result.code == 0, result.out
-    assert "created 2" in result.out
+    assert count(result.out, "Created") == 2
     items = sorted(homebox.items.values(), key=lambda i: i["name"])
     assert [i["name"] for i in items] == ["IMG 0001", "IMG 0002"]
     for item, photo in zip(items, sorted(photos.iterdir())):
@@ -112,7 +120,7 @@ def test_dry_run_writes_nothing(run, homebox: FakeHomebox, photos: Path):
     result = run(str(photos), "-l", "Garage", "--no-ai", "--dry-run")
 
     assert result.code == 0, result.out
-    assert "would create 2" in result.out
+    assert count(result.out, "Would create") == 2
     assert homebox.writes == []
 
 
@@ -128,7 +136,8 @@ def test_second_run_creates_nothing_even_with_other_resize_settings(run, homebox
     result = run(str(photos), "-l", "Garage", "--no-ai", "--yes", "--max-size", "640", "--quality", "50")
 
     assert result.code == 0, result.out
-    assert "already imported 2" in result.out
+    assert count(result.out, "Already imported") == 2
+    assert "Nothing to import" in result.out
     assert len(homebox.items) == 2
     assert len(homebox.writes) == writes
 
@@ -138,7 +147,7 @@ def test_imported_photo_is_skipped_in_another_location_too(run, homebox: FakeHom
 
     result = run(str(photos), "-l", "Living Room", "--no-ai", "--yes")
 
-    assert "already imported 2" in result.out
+    assert count(result.out, "Already imported") == 2
     assert len(homebox.items) == 2
 
 
@@ -147,7 +156,7 @@ def test_same_file_twice_in_one_run_makes_one_item(run, homebox: FakeHomebox, ph
 
     result = run(str(photos), "-l", "Garage", "--no-ai", "--yes")
 
-    assert "same file as" in result.out
+    assert "same photo as IMG_0001.jpg" in result.out
     assert len(homebox.items) == 2
 
 
@@ -168,7 +177,7 @@ def test_hash_must_match_exactly_not_as_a_substring(run, homebox: FakeHomebox, p
 
     result = run(str(photo), "-l", "Garage", "--no-ai", "--yes")
 
-    assert "created 1" in result.out
+    assert count(result.out, "Created") == 1
     assert len(homebox.items) == 3
 
 
@@ -195,7 +204,7 @@ def test_failed_upload_is_finished_by_the_next_run(run, homebox: FakeHomebox, ph
     second = run(str(photo), "-l", "Garage", "--no-ai", "--yes")
 
     assert second.code == 0, second.out
-    assert "photo uploaded to 1 earlier item" in second.out
+    assert count(second.out, "Photo added to earlier item") == 1
     assert len(homebox.only()["attachments"]) == 1
 
 
@@ -234,23 +243,24 @@ def test_without_terminal_needs_yes(run, homebox: FakeHomebox, photos: Path):
 
 
 def test_accept_and_skip(run, homebox: FakeHomebox, photos: Path):
-    result = run(str(photos), "-l", "Garage", "--no-ai", answer="a\ns\n")
+    result = run(str(photos), "-l", "Garage", "--no-ai", answer="y\na\ns\n")
 
     assert result.code == 0, result.out
-    assert "created 1" in result.out and "skipped 1" in result.out
+    assert count(result.out, "Created") == 1 and count(result.out, "Skipped") == 1
     assert homebox.only()["name"] == "IMG 0001"
 
 
 def test_quit_stops_before_the_rest(run, homebox: FakeHomebox, photos: Path):
-    result = run(str(photos), "-l", "Garage", "--no-ai", answer="q\n")
+    result = run(str(photos), "-l", "Garage", "--no-ai", answer="y\nq\n")
 
-    assert "stopped" in result.out
+    assert "you quit" in result.out
     assert homebox.items == {}
 
 
 def test_edit_every_field_and_reject_unknown_tags(run, homebox: FakeHomebox, gemini: FakeGemini, photos: Path):
     gemini.proposal = import_photos.Proposal(name="Drill", manufacturer="Acme", model_number="X1")
     answers = [
+        "y",                    # start the import
         "e",                    # edit
         "Hammer drill",         # name
         "Corded, 800 W",        # description
@@ -333,7 +343,7 @@ def test_gemini_quota_stops_cleanly(run, homebox: FakeHomebox, gemini: FakeGemin
     result = run(str(photos), "-l", "Garage", "--yes")
 
     assert result.code == 0
-    assert "Gemini quota used up" in result.out and "Run again later" in result.out
+    assert "Gemini quota used up" in result.out and "run again later" in result.out
     assert len(gemini.calls) == 1
     assert homebox.items == {}
 
@@ -394,8 +404,8 @@ def test_collect_photos_keeps_photos_in_name_order(tmp_path: Path, capsys):
 
     found = import_photos.collect_photos((tmp_path, tmp_path / "notes.txt"))
 
-    assert [p.name for p in found] == ["a.heic", "b.JPG", "c.png"]
-    assert "notes.txt: not a photo" in capsys.readouterr().out
+    assert [p.label for p in found] == ["a.heic", "b.JPG", "c.png"]
+    assert "notes.txt: not a photo, folder or zip" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("wanted", "expected"), [

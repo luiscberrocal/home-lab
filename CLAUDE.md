@@ -45,7 +45,7 @@ just init-env                         # not portainer; homarr's and homebox's al
 just test [ip]                        # pihole only; also password, gravity
 just test [pytest args]               # nginx-proxy-manager and homebox: tests of their scripts
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
-just import-photos DIR -l LOCATION [--dry-run --no-ai --yes]  # homebox only: one item per photo, via Gemini
+just import-photos [DIR|ZIP|PHOTO...] [-l LOCATION --dry-run --no-ai --yes]  # homebox only: one item per photo, via Gemini; asks what's missing
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
@@ -205,6 +205,18 @@ Everything shares one host, so check for clashes before publishing a port:
   with the hash but no photo gets the photo uploaded instead of a duplicate.
 - `POST /entities` silently drops `fields` and `notes`, so the hash is written
   by a `PUT` right after the create; if that PUT fails the item is deleted.
+- Sources: folders (no subfolders), photo files and `.zip` files (every
+  folder inside, `__MACOSX`/hidden entries skipped, read in memory, nothing
+  extracted). The hash is of the photo's bytes, so the same photo from a zip
+  and from a folder is one item. Flow: `plan()` hashes and looks up every
+  photo first, `show_plan()` prints the "Import plan" panel, then "Start
+  import?" (skipped with `--yes`/`--dry-run`), then the per-photo review.
+  Without PHOTOS or `-l` it asks for them (needs a terminal). All output uses
+  the `THEME` styles and the `say()`/`panel()` helpers; keep new output on them.
+- Gemini model names change: Google retires models (`gemini-flash-latest` and
+  `gemini-2.5-flash` give 404 for new keys as of 2026-12), so a 404 error lists
+  the key's current Flash models. Default `gemini-3.5-flash`; calls time out
+  after 2 minutes; 429/500/503 and timeouts are retried 3 times.
 - Gemini goes through the `google-genai` SDK with a pydantic response schema;
   tags it proposes are filtered to Homebox's existing tags. Photos sent and
   uploaded are re-encoded JPEGs with no EXIF (no GPS).
@@ -212,5 +224,6 @@ Everything shares one host, so check for clashes before publishing a port:
   swaps `httpx.Client` for an in-memory `FakeHomebox` (which, like the real
   0.27, drops `fields` on create and hides archived items from search),
   points `ENV_FILE` at a missing file so the real `.env` is never read, and
-  `test_recognizer.py` fakes `genai.Client`. `optimize_photos.py` tests build
+  `test_recognizer.py` fakes `genai.Client`; `test_zip_and_wizard.py` covers
+  zips, the plan and the wizard. `optimize_photos.py` tests build
   their own `homebox.db` and files in a temp dir. Add a test with each new flag.

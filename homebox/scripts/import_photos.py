@@ -13,23 +13,28 @@
 # ///
 """Create one Homebox item per photo, in a location you name.
 
-For each photo (JPEG, PNG, WebP or HEIC) the script:
+Photos (JPEG, PNG, WebP or HEIC) come from folders, single files or .zip
+files. A folder is read without its subfolders; a zip is read whole, every
+subfolder included, straight from the archive (nothing is extracted). With
+no PHOTOS or no --location, the script asks for them.
 
-1. reads it and computes the SHA-256 of the original file;
-2. skips it if an item already carries that hash (see below);
-3. makes a smaller JPEG (--max-size, --quality), upright, with no EXIF, so
+It first checks every photo against Homebox and shows what it will do, then
+asks "Start import?". For each new photo it then:
+
+1. makes a smaller JPEG (--max-size, --quality), upright, with no EXIF, so
    no GPS position leaves the machine;
-4. asks Google Gemini what is in it: name, description, manufacturer, model,
+2. asks Google Gemini what is in it: name, description, manufacturer, model,
    quantity, and tags picked only from the tags that already exist in Homebox;
-5. shows the proposal and asks to accept, edit or skip it;
-6. creates the item in the location and attaches the small JPEG as its
+3. shows the proposal and asks to accept, edit or skip it;
+4. creates the item in the location and attaches the small JPEG as its
    primary photo.
 
 Idempotency: each item it creates gets a custom field "Photo SHA-256" with
-the hash of the original file, so a re-run (with any --max-size) skips the
-photos already imported, archived items included. If a run stopped after the
-item was created but before the photo was uploaded, the next run uploads the
-photo to that item instead of creating a second one.
+the hash of the original photo, so a re-run (with any --max-size, and
+whether the photo now comes from a folder or a zip) skips the photos already
+imported, archived items included. If a run stopped after the item was
+created but before the photo was uploaded, the next run uploads the photo to
+that item instead of creating a second one.
 
 Settings come from the environment or this folder's .env (the environment
 wins): HOMEBOX_URL, HOMEBOX_API_KEY (or HOMEBOX_USERNAME and
@@ -42,31 +47,75 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shlex
 import sys
+import tempfile
 import time
+import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import click
 import httpx
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
+from rich import box
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
-from rich.prompt import IntPrompt, Prompt
+from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
+from rich.theme import Theme
 
 COMPONENT_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = COMPONENT_DIR / ".env"
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 HASH_FIELD = "Photo SHA-256"
 SOURCE_FIELD = "Source photo"
-DEFAULT_MODEL = "gemini-flash-latest"
+DEFAULT_MODEL = "gemini-3.5-flash"  # Google retires models: on a 404 the error lists the current ones
+GEMINI_TIMEOUT_MS = 120_000
 DESCRIPTION_MAX = 1000
+ZIP_MEMBER_MAX = 200_000_000  # bytes; a bigger "photo" in a zip is skipped
 
-console = Console(highlight=False, soft_wrap=True)
+# One palette for everything the script prints, so panels, prompts and
+# messages look alike.
+THEME = Theme({
+    "accent": "bold cyan",
+    "border": "cyan",
+    "label": "bold",
+    "muted": "dim",
+    "ok": "green",
+    "warn": "yellow",
+    "err": "bold red",
+    "prompt.choices": "bold cyan",
+    "prompt.default": "dim cyan",
+    "rule.line": "cyan",
+})
+
+console = Console(highlight=False, soft_wrap=True, theme=THEME)
+
+
+def say(kind: str, message: str) -> None:
+    """One status line: ✓ ok, ↷ skipped, ! warning, ✗ error, • info."""
+    icon, style = {
+        "ok": ("✓", "ok"), "skip": ("↷", "muted"), "warn": ("!", "warn"),
+        "err": ("✗", "err"), "info": ("•", "accent"),
+    }[kind]
+    console.print(f"[{style}]{icon}[/{style}] {message}")
+
+
+def panel(body: Any, title: str) -> Panel:
+    return Panel(body, title=f"[accent]{title}[/accent]", title_align="left",
+                 border_style="border", box=box.ROUNDED, padding=(0, 1))
+
+
+def grid() -> Table:
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="label", no_wrap=True)
+    table.add_column()
+    return table
 
 
 # --------------------------------------------------------------------------
@@ -257,6 +306,87 @@ def resolve_location(locations: dict[str, str], wanted: str) -> tuple[str, str]:
 # --------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Photo:
+    """A photo file, or a photo inside a zip (then `member` is its name there)."""
+
+    path: Path
+    member: str | None = None
+
+    @property
+    def file_name(self) -> str:
+        return PurePosixPath(self.member).name if self.member else self.path.name
+
+    @property
+    def stem(self) -> str:
+        return PurePosixPath(self.file_name).stem
+
+    @property
+    def label(self) -> str:
+        """Shown on screen and stored in the item's "Source photo" field."""
+        return f"{self.path.name}:{self.member}" if self.member else self.path.name
+
+    def read(self) -> bytes:
+        if self.member is None:
+            return self.path.read_bytes()
+        with zipfile.ZipFile(self.path) as archive:
+            return archive.read(self.member)
+
+    def local_file(self, folder: Path) -> Path:
+        """A file that a photo viewer can open."""
+        if self.member is None:
+            return self.path
+        target = folder / f"{abs(hash(self.label))}-{self.file_name}"
+        if not target.exists():
+            target.write_bytes(self.read())
+        return target
+
+
+def is_photo_name(name: str) -> bool:
+    return PurePosixPath(name).suffix.lower() in PHOTO_SUFFIXES
+
+
+def zip_photos(path: Path) -> list[Photo]:
+    """Every photo in the zip, in any folder, minus macOS junk and hidden files."""
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise click.ClickException(f"{path} is not a valid zip file") from None
+    photos = []
+    with archive:
+        for info in archive.infolist():
+            parts = PurePosixPath(info.filename).parts
+            if info.is_dir() or not is_photo_name(info.filename):
+                continue
+            if any(part.startswith(".") or part == "__MACOSX" for part in parts):
+                continue
+            if info.file_size > ZIP_MEMBER_MAX:
+                say("warn", f"skipped {escape(info.filename)} in {escape(path.name)}: "
+                            f"{info.file_size / 1e6:.0f} MB is too big for a photo")
+                continue
+            photos.append(Photo(path, info.filename))
+    return sorted(photos, key=lambda p: p.member.casefold())
+
+
+def collect_photos(paths: tuple[Path, ...]) -> list[Photo]:
+    """The photos in PHOTOS: folders (without subfolders), files and zips."""
+    photos: list[Photo] = []
+    for path in paths:
+        if path.is_dir():
+            photos.extend(sorted(
+                (Photo(p) for p in path.iterdir()
+                 if p.is_file() and is_photo_name(p.name) and not p.name.startswith(".")),
+                key=lambda p: p.path.name,
+            ))
+        elif path.suffix.lower() == ".zip":
+            photos.extend(zip_photos(path))
+        elif is_photo_name(path.name):
+            photos.append(Photo(path))
+        else:
+            say("skip", f"skipped {escape(str(path))}: not a photo, folder or zip")
+    return photos
+
+
 def shrink(content: bytes, max_size: int, quality: int) -> bytes:
     """An upright JPEG no larger than max_size on its longer side, without EXIF."""
     with Image.open(io.BytesIO(content)) as image:
@@ -269,19 +399,68 @@ def shrink(content: bytes, max_size: int, quality: int) -> bytes:
         return out.getvalue()
 
 
-def collect_photos(paths: tuple[Path, ...]) -> list[Path]:
-    photos: list[Path] = []
-    for path in paths:
-        if path.is_dir():
-            photos.extend(sorted(
-                p for p in path.iterdir()
-                if p.is_file() and p.suffix.lower() in PHOTO_SUFFIXES and not p.name.startswith(".")
-            ))
-        elif path.suffix.lower() in PHOTO_SUFFIXES:
-            photos.append(path)
-        else:
-            console.print(f"[yellow]skipped {escape(str(path))}: not a photo[/yellow]")
-    return photos
+# --------------------------------------------------------------------------
+# Plan: what each photo needs, before anything is written
+# --------------------------------------------------------------------------
+
+NEW, RESUME, DONE, DUPLICATE, UNREADABLE = "new", "resume", "done", "duplicate", "unreadable"
+
+
+@dataclass
+class Step:
+    photo: Photo
+    status: str
+    sha: str = ""
+    item: dict | None = None  # the existing item, for DONE and RESUME
+    note: str = ""
+
+
+def plan(photos: list[Photo], homebox: Homebox) -> list[Step]:
+    steps: list[Step] = []
+    seen: dict[str, Photo] = {}
+    with console.status(f"[accent]Checking {len(photos)} photo(s) against Homebox...[/accent]"):
+        for photo in photos:
+            try:
+                sha = hashlib.sha256(photo.read()).hexdigest()
+            except Exception as exc:  # noqa: BLE001 - unreadable (encrypted zip entry...), keep going
+                steps.append(Step(photo, UNREADABLE, note=str(exc)))
+                continue
+            if sha in seen:
+                steps.append(Step(photo, DUPLICATE, sha, note=f"same photo as {seen[sha].label}"))
+                continue
+            seen[sha] = photo
+            item = homebox.find_by_hash(sha)
+            if item is None:
+                steps.append(Step(photo, NEW, sha))
+            elif has_photo(item):
+                steps.append(Step(photo, DONE, sha, item, f"already imported as {item['name']}"))
+            else:
+                steps.append(Step(photo, RESUME, sha, item, f"{item['name']} exists without its photo"))
+    return steps
+
+
+def show_plan(steps: list[Step], sources: tuple[Path, ...], location: str, settings: dict[str, str]) -> None:
+    for step in steps:
+        if step.status in (DONE, DUPLICATE):
+            say("skip", f"{escape(step.photo.label)} [muted]- {escape(step.note)}[/muted]")
+        elif step.status == UNREADABLE:
+            say("err", f"can't read {escape(step.photo.label)}: {escape(step.note)}")
+    counts = Counter(step.status for step in steps)
+    table = grid()
+    table.add_row("Source", escape(", ".join(str(s) for s in sources)))
+    table.add_row("Location", f"[accent]{escape(location)}[/accent]")
+    table.add_row("Photos found", str(len(steps)))
+    table.add_row("New", f"[ok]{counts[NEW]}[/ok]")
+    if counts[RESUME]:
+        table.add_row("Missing their photo", f"[warn]{counts[RESUME]}[/warn] [muted](photo will be uploaded)[/muted]")
+    table.add_row("Imported before", f"[muted]{counts[DONE]}[/muted]")
+    if counts[DUPLICATE]:
+        table.add_row("Duplicates in source", f"[muted]{counts[DUPLICATE]}[/muted]")
+    if counts[UNREADABLE]:
+        table.add_row("Unreadable", f"[err]{counts[UNREADABLE]}[/err]")
+    for label, value in settings.items():
+        table.add_row(label, escape(value))
+    console.print(panel(table, "Import plan"))
 
 
 # --------------------------------------------------------------------------
@@ -305,9 +484,21 @@ class QuotaError(Exception):
 class Recognizer:
     def __init__(self, api_key: str, model: str):
         from google import genai  # imported here so --no-ai needs no key
+        from google.genai import types
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS))
         self.model = model
+
+    def available_models(self) -> list[str]:
+        """Flash models this key can call, best effort (for the error message)."""
+        try:
+            return sorted(
+                m.name.removeprefix("models/") for m in self.client.models.list()
+                if "flash" in (m.name or "") and "generateContent" in (m.supported_actions or [])
+                and "image" not in m.name
+            )
+        except Exception:  # noqa: BLE001
+            return []
 
     def identify(self, jpeg: bytes, location: str, tag_names: list[str]) -> Proposal:
         from google.genai import errors, types
@@ -331,12 +522,22 @@ class Recognizer:
             except errors.APIError as exc:
                 if exc.code in (429, 500, 503) and attempt < 3:
                     wait = 20 * (attempt + 1)
-                    console.print(f"[yellow]Gemini returned {exc.code}, retrying in {wait}s...[/yellow]")
+                    say("warn", f"Gemini returned {exc.code}, retrying in {wait}s...")
                     time.sleep(wait)
                     continue
                 if exc.code == 429:
                     raise QuotaError(str(exc)) from exc
+                if exc.code == 404:
+                    models = ", ".join(self.available_models()) or "see https://aistudio.google.com/docs/models"
+                    raise click.ClickException(
+                        f"Gemini has no model {self.model!r} for this key. Set GEMINI_MODEL "
+                        f"(or --model) to one of: {models}") from exc
                 raise click.ClickException(f"Gemini error {exc.code}: {exc.message}") from exc
+            except httpx.TimeoutException as exc:
+                if attempt < 3:
+                    say("warn", "Gemini did not answer in time, retrying...")
+                    continue
+                raise click.ClickException("Gemini did not answer; try again later") from exc
         if isinstance(response.parsed, Proposal):
             return response.parsed
         return Proposal.model_validate_json(response.text or "{}")
@@ -351,6 +552,7 @@ class Recognizer:
 class Review:
     tag_ids: dict[str, str]  # tag name -> id
     ask: bool
+    viewer_dir: Path | None = None  # where zip photos are written to open them
     tag_lookup: dict[str, str] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -370,7 +572,7 @@ class Review:
 def clean(proposal: Proposal, review: Review) -> Proposal:
     tags, dropped = review.known_tags(proposal.tags)
     if dropped:
-        console.print(f"[dim]ignored tags that don't exist in Homebox: {escape(', '.join(dropped))}[/dim]")
+        say("info", f"[muted]ignored tags that don't exist in Homebox: {escape(', '.join(dropped))}[/muted]")
     return proposal.model_copy(update={
         "name": proposal.name.strip()[:255] or "Unnamed item",
         "description": proposal.description.strip()[:DESCRIPTION_MAX],
@@ -381,10 +583,8 @@ def clean(proposal: Proposal, review: Review) -> Proposal:
     })
 
 
-def show(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int]) -> None:
-    table = Table.grid(padding=(0, 2))
-    table.add_column(style="bold")
-    table.add_column()
+def show(proposal: Proposal, photo: Photo, location: str, sizes: tuple[int, int]) -> None:
+    table = grid()
     for label, value in (
         ("Name", proposal.name),
         ("Description", proposal.description),
@@ -393,17 +593,17 @@ def show(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int])
         ("Quantity", str(proposal.quantity)),
         ("Tags", ", ".join(proposal.tags)),
         ("Location", location),
-        ("Photo", f"{photo.name}  ({sizes[0] / 1e6:.1f} MB -> {sizes[1] / 1e6:.2f} MB)"),
+        ("Photo", f"{photo.label}  ({sizes[0] / 1e6:.1f} MB -> {sizes[1] / 1e6:.2f} MB)"),
     ):
-        table.add_row(label, escape(value) if value else "[dim]-[/dim]")
-    console.print(Panel(table, title="New item", title_align="left", border_style="cyan"))
+        table.add_row(label, escape(value) if value else "[muted]-[/muted]")
+    console.print(panel(table, "New item"))
 
 
 def edit(proposal: Proposal, review: Review) -> Proposal:
-    console.print("[dim]Enter keeps the value shown; '-' clears a text field.[/dim]")
+    console.print("[muted]Enter keeps the value shown; '-' clears a text field.[/muted]")
 
     def text(label: str, current: str) -> str:
-        value = Prompt.ask(label, default=current or "", show_default=bool(current))
+        value = Prompt.ask(f"[label]{label}[/label]", default=current or "", show_default=bool(current))
         return "" if value.strip() == "-" else value.strip()
 
     name = ""
@@ -414,20 +614,20 @@ def edit(proposal: Proposal, review: Review) -> Proposal:
         "description": text("Description", proposal.description),
         "manufacturer": text("Manufacturer", proposal.manufacturer),
         "model_number": text("Model", proposal.model_number),
-        "quantity": IntPrompt.ask("Quantity", default=proposal.quantity),
+        "quantity": IntPrompt.ask("[label]Quantity[/label]", default=proposal.quantity),
     }
-    console.print(f"[dim]Tags: {escape(', '.join(sorted(review.tag_ids)))}[/dim]")
+    console.print(f"[muted]Tags: {escape(', '.join(sorted(review.tag_ids)))}[/muted]")
     while True:
         raw = text("Tags (comma-separated)", ", ".join(proposal.tags))
         tags, unknown = review.known_tags(raw.split(",") if raw else [])
         if not unknown:
             break
-        console.print(f"[red]Not Homebox tags: {escape(', '.join(unknown))}[/red]")
+        say("err", f"Not Homebox tags: {escape(', '.join(unknown))}")
     values["tags"] = tags
     return proposal.model_copy(update=values)
 
 
-def decide(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int],
+def decide(proposal: Proposal, photo: Photo, location: str, sizes: tuple[int, int],
            review: Review) -> Proposal | None:
     """The proposal to create, None to skip it. Raises Abort on quit."""
     while True:
@@ -435,7 +635,8 @@ def decide(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int
         if not review.ask:
             return proposal
         choice = Prompt.ask(
-            r"\[a]ccept, \[e]dit, \[s]kip, \[o]pen photo, \[q]uit",
+            r"[accent]\[a][/accent]ccept  [accent]\[e][/accent]dit  [accent]\[s][/accent]kip  "
+            r"[accent]\[o][/accent]pen photo  [accent]\[q][/accent]uit",
             choices=["a", "e", "s", "o", "q"], default="a", show_choices=False,
         )
         if choice == "a":
@@ -445,9 +646,53 @@ def decide(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int
         if choice == "q":
             raise click.Abort()
         if choice == "o":
-            click.launch(str(photo))
+            click.launch(str(photo.local_file(review.viewer_dir or Path(tempfile.gettempdir()))))
         if choice == "e":
             proposal = clean(edit(proposal, review), review)
+
+
+# --------------------------------------------------------------------------
+# Wizard: asked when PHOTOS or --location is missing
+# --------------------------------------------------------------------------
+
+
+def parse_path(text: str) -> Path:
+    """A path as typed or dragged into the terminal (quotes, '\\ ' and ~ handled)."""
+    text = text.strip()
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = [text]
+    return Path((parts[0] if len(parts) == 1 else text)).expanduser()
+
+
+def ask_source() -> Path:
+    while True:
+        answer = Prompt.ask("[label]Photos[/label] [muted](folder or .zip; you can drag it here)[/muted]")
+        path = parse_path(answer)
+        if not answer.strip():
+            continue
+        if path.is_dir() or (path.is_file() and (path.suffix.lower() == ".zip" or is_photo_name(path.name))):
+            return path
+        say("err", f"{escape(str(path))} is not a folder, zip or photo")
+
+
+def ask_location(locations: dict[str, str]) -> str:
+    paths = sorted(locations, key=str.casefold)
+    table = Table(box=box.SIMPLE_HEAD, header_style="label", border_style="border", pad_edge=False)
+    table.add_column("#", justify="right", style="accent")
+    table.add_column("Location")
+    for number, path in enumerate(paths, 1):
+        table.add_row(str(number), escape(path))
+    console.print(panel(table, "Homebox locations"))
+    while True:
+        answer = Prompt.ask("[label]Location[/label] [muted](number or name)[/muted]").strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(paths):
+            return paths[int(answer) - 1]
+        try:
+            return resolve_location(locations, answer)[0]
+        except click.ClickException as exc:
+            say("err", escape(exc.format_message().splitlines()[0]))
 
 
 # --------------------------------------------------------------------------
@@ -455,26 +700,100 @@ def decide(proposal: Proposal, photo: Path, location: str, sizes: tuple[int, int
 # --------------------------------------------------------------------------
 
 
+@dataclass
+class Tally:
+    created: int = 0
+    resumed: int = 0
+    already: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+    def show(self, dry_run: bool, stopped: str | None = None) -> None:
+        table = grid()
+        table.add_row("Would create" if dry_run else "Created", f"[ok]{self.created}[/ok]")
+        table.add_row("Photo added to earlier item", str(self.resumed))
+        table.add_row("Already imported", f"[muted]{self.already}[/muted]")
+        table.add_row("Skipped", f"[muted]{self.skipped}[/muted]")
+        table.add_row("Failed", f"[err]{self.failed}[/err]" if self.failed else "0")
+        if stopped:
+            table.add_row("Stopped", f"[warn]{escape(stopped)}[/warn]")
+        console.print(panel(table, "Dry run" if dry_run else "Summary"))
+
+
+def import_photo(step: Step, homebox: Homebox, recognizer: Recognizer | None, review: Review,
+                 location: tuple[str, str], resize: tuple[int, int], dry_run: bool, tally: Tally) -> None:
+    photo = step.photo
+    try:
+        original = photo.read()
+        small = shrink(original, *resize)
+    except Exception as exc:  # noqa: BLE001 - unreadable photo, keep going
+        say("err", f"can't read {escape(photo.label)}: {escape(str(exc))}")
+        tally.failed += 1
+        return
+    upload_name = f"{photo.stem}.jpg"
+
+    if step.status == RESUME:  # created by an earlier run that stopped before the upload
+        say("info", f"{escape(step.note)}: uploading it")
+        if not dry_run:
+            homebox.upload_photo(step.item["id"], small, upload_name)
+        say("ok", f"photo added to [label]{escape(step.item['name'])}[/label]")
+        tally.resumed += 1
+        return
+
+    if recognizer:
+        with console.status("[accent]Asking Gemini what this is...[/accent]"):
+            proposal = recognizer.identify(small, location[0], sorted(review.tag_ids))
+    else:
+        proposal = Proposal(name=photo.stem.replace("_", " ").replace("-", " "))
+    proposal = clean(proposal, review)
+
+    chosen = decide(proposal, photo, location[0], (len(original), len(small)), review)
+    if chosen is None:
+        say("skip", "skipped")
+        tally.skipped += 1
+        return
+    if dry_run:
+        tally.created += 1
+        return
+    item = homebox.create_item(chosen, location[1], [review.tag_ids[t] for t in chosen.tags],
+                               step.sha, photo.label)
+    try:
+        homebox.upload_photo(item["id"], small, upload_name)
+    except (click.ClickException, httpx.HTTPError) as exc:
+        say("err", f"{escape(str(exc))} - the item was created; run again to upload its photo")
+        tally.failed += 1
+        return
+    say("ok", f"created [label]{escape(item['name'])}[/label]")
+    tally.created += 1
+
+
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
-@click.argument("photos", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
-@click.option("-l", "--location", required=True,
-              help="Homebox location of the items: its full path ('Garage/Shelf 2') or a unique name.")
+@click.argument("photos", nargs=-1, type=click.Path(exists=True, path_type=Path))
+@click.option("-l", "--location",
+              help="Homebox location of the items: its full path ('Garage/Shelf 2') or a unique name. "
+                   "Asked for when missing.")
 @click.option("--max-size", type=click.IntRange(min=320), show_default="HOMEBOX_IMPORT_MAX_SIZE or 1600",
               help="Longer side, in pixels, of the photo uploaded and sent to Gemini.")
 @click.option("--quality", type=click.IntRange(40, 95), show_default="HOMEBOX_IMPORT_QUALITY or 82",
               help="JPEG quality of that photo.")
 @click.option("--model", show_default=f"GEMINI_MODEL or {DEFAULT_MODEL}", help="Gemini model.")
 @click.option("--no-ai", is_flag=True, help="Don't call Gemini: propose the file name and type the rest.")
-@click.option("--dry-run", is_flag=True, help="Show the proposals; create nothing in Homebox.")
-@click.option("-y", "--yes", is_flag=True, help="Accept every proposal without asking.")
-def main(photos: tuple[Path, ...], location: str, max_size: int | None, quality: int | None,
+@click.option("--dry-run", is_flag=True, help="Show the plan and the proposals; create nothing in Homebox.")
+@click.option("-y", "--yes", is_flag=True, help="Start without asking and accept every proposal.")
+def main(photos: tuple[Path, ...], location: str | None, max_size: int | None, quality: int | None,
          model: str | None, no_ai: bool, dry_run: bool, yes: bool) -> None:
-    """Create one Homebox item per photo in PHOTOS (files or folders), in LOCATION."""
+    """Create one Homebox item per photo in PHOTOS (folders, photos or .zip files).
+
+    With no PHOTOS or no --location, asks for them.
+    """
     max_size = max_size or int(setting("HOMEBOX_IMPORT_MAX_SIZE", "1600"))
     quality = quality or int(setting("HOMEBOX_IMPORT_QUALITY", "82"))
+    terminal = sys.stdin.isatty()
     ask = not yes and not dry_run
-    if ask and not sys.stdin.isatty():
+    if ask and not terminal:
         raise click.ClickException("no terminal to confirm in: pass --yes (or --dry-run)")
+    if (not photos or not location) and not terminal:
+        raise click.ClickException("no terminal to ask in: give PHOTOS and --location")
 
     try:
         from pillow_heif import register_heif_opener
@@ -482,109 +801,84 @@ def main(photos: tuple[Path, ...], location: str, max_size: int | None, quality:
     except ImportError:  # pragma: no cover - declared in the script header
         pass
 
-    files = collect_photos(photos)
-    if not files:
-        raise click.ClickException("no photos found")
-
+    console.print(panel(
+        "[muted]One item per photo, "
+        + ("named by you" if no_ai else "identified by Gemini")
+        + (", confirmed by you.[/muted]" if not yes else ".[/muted]"),
+        "Homebox photo import" + ("  [warn](dry run)[/warn]" if dry_run else ""),
+    ))
     url = setting("HOMEBOX_URL", "http://localhost:3100")
     try:
         homebox = Homebox(
             url, setting("HOMEBOX_API_KEY"), setting("HOMEBOX_USERNAME"), setting("HOMEBOX_PASSWORD"),
         )
-        location_path, location_id = resolve_location(homebox.locations(), location)
-        review = Review(tag_ids=homebox.tags(), ask=ask)
+        locations = homebox.locations()
+        tag_ids = homebox.tags()
     except httpx.HTTPError as exc:
         raise click.ClickException(f"can't reach Homebox at {url} (HOMEBOX_URL): {exc}") from None
 
-    recognizer = None
-    if not no_ai:
-        gemini_key = setting("GEMINI_API_KEY")
-        if not gemini_key:
-            raise click.ClickException("set GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey), or pass --no-ai")
-        recognizer = Recognizer(gemini_key, model or setting("GEMINI_MODEL", DEFAULT_MODEL))
-
-    console.print(f"{len(files)} photo(s) -> [bold]{escape(location_path)}[/bold]"
-                  + ("  [yellow](dry run)[/yellow]" if dry_run else ""))
-    counts = {"created": 0, "resumed": 0, "already": 0, "skipped": 0, "failed": 0}
-    seen: dict[str, Path] = {}
+    if not photos:
+        photos = (ask_source(),)
+    files = collect_photos(photos)
+    if not files:
+        raise click.ClickException("no photos found")
+    location_path, location_id = resolve_location(locations, location or ask_location(locations))
 
     try:
-        for index, photo in enumerate(files, 1):
-            console.rule(f"[bold]{index}/{len(files)}[/bold] {escape(photo.name)}", align="left")
-            original = photo.read_bytes()
-            sha = hashlib.sha256(original).hexdigest()
-            if sha in seen:
-                console.print(f"same file as {escape(seen[sha].name)}, skipped")
-                counts["already"] += 1
-                continue
-            seen[sha] = photo
+        steps = plan(files, homebox)
+    except httpx.HTTPError as exc:
+        raise click.ClickException(f"lost Homebox at {url}: {exc}") from None
+    todo = [step for step in steps if step.status in (NEW, RESUME)]
+    new = sum(step.status == NEW for step in todo)
+    recognizer = None
+    model = model or setting("GEMINI_MODEL", DEFAULT_MODEL)
+    if new and not no_ai:
+        gemini_key = setting("GEMINI_API_KEY")
+        if not gemini_key:
+            raise click.ClickException(
+                "set GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey), or pass --no-ai")
+        recognizer = Recognizer(gemini_key, model)
 
-            existing = homebox.find_by_hash(sha)
-            if existing and has_photo(existing):
-                console.print(f"already imported as [bold]{escape(existing['name'])}[/bold], skipped")
-                counts["already"] += 1
-                continue
-
-            try:
-                small = shrink(original, max_size, quality)
-            except Exception as exc:  # noqa: BLE001 - unreadable photo, keep going
-                console.print(f"[red]can't read {escape(photo.name)}: {escape(str(exc))}[/red]")
-                counts["failed"] += 1
-                continue
-            upload_name = f"{photo.stem}.jpg"
-
-            if existing:  # created by an earlier run that stopped before the upload
-                console.print(f"item [bold]{escape(existing['name'])}[/bold] exists without its photo: uploading it")
-                if not dry_run:
-                    homebox.upload_photo(existing["id"], small, upload_name)
-                counts["resumed"] += 1
-                continue
-
-            if recognizer:
-                with console.status("Asking Gemini what this is..."):
-                    proposal = recognizer.identify(small, location_path, sorted(review.tag_ids))
-            else:
-                proposal = Proposal(name=photo.stem.replace("_", " ").replace("-", " "))
-            proposal = clean(proposal, review)
-
-            chosen = decide(proposal, photo, location_path, (len(original), len(small)), review)
-            if chosen is None:
-                console.print("skipped")
-                counts["skipped"] += 1
-                continue
-            if dry_run:
-                counts["created"] += 1
-                continue
-
-            item = homebox.create_item(
-                chosen, location_id, [review.tag_ids[t] for t in chosen.tags], sha, photo.name
-            )
-            try:
-                homebox.upload_photo(item["id"], small, upload_name)
-            except (click.ClickException, httpx.HTTPError) as exc:
-                console.print(f"[red]{escape(str(exc))}[/red]\n"
-                              "The item was created; run again to upload its photo.")
-                counts["failed"] += 1
-                continue
-            console.print(f"[green]created[/green] [bold]{escape(item['name'])}[/bold]")
-            counts["created"] += 1
-    except QuotaError as exc:
-        console.print(f"[red]Gemini quota used up: {escape(str(exc)[:300])}[/red]\n"
-                      "Run again later: photos already imported are skipped.")
-    except click.Abort:
-        console.print("stopped")
-    except (click.ClickException, httpx.HTTPError) as exc:
-        message = exc.format_message() if isinstance(exc, click.ClickException) else f"network error: {exc}"
-        console.print(f"[red]{escape(message)}[/red]\nStopped; run again to carry on.")
-        counts["failed"] += 1
-
-    verb = "would create" if dry_run else "created"
-    console.rule()
-    console.print(
-        f"{verb} {counts['created']}, photo uploaded to {counts['resumed']} earlier item(s), "
-        f"already imported {counts['already']}, skipped {counts['skipped']}, failed {counts['failed']}"
+    show_plan(steps, photos, location_path, {
+        "Photo size": f"{max_size} px, JPEG quality {quality}, no EXIF",
+        "Recognition": "off (--no-ai)" if no_ai else f"Gemini {model}",
+        "Review": "dry run, nothing is written" if dry_run else
+                  "accept every proposal (--yes)" if yes else "confirm each item",
+    })
+    tally = Tally(
+        already=sum(step.status in (DONE, DUPLICATE) for step in steps),
+        failed=sum(step.status == UNREADABLE for step in steps),
     )
-    if counts["failed"]:
+    if not todo:
+        say("ok", "Nothing to import: every photo is already in Homebox.")
+        tally.show(dry_run)
+        sys.exit(1 if tally.failed else 0)
+    if ask and not Confirm.ask(f"[label]Start import of {len(todo)} photo(s)?[/label]", default=True):
+        say("skip", "cancelled, nothing was written")
+        return
+
+    stopped = None
+    with tempfile.TemporaryDirectory(prefix="homebox-import-") as viewer_dir:
+        review = Review(tag_ids=tag_ids, ask=ask, viewer_dir=Path(viewer_dir))
+        try:
+            for index, step in enumerate(todo, 1):
+                console.rule(f"[accent]{index}/{len(todo)}[/accent] {escape(step.photo.label)}",
+                             align="left", style="rule.line")
+                import_photo(step, homebox, recognizer, review, (location_path, location_id),
+                             (max_size, quality), dry_run, tally)
+        except QuotaError as exc:
+            say("err", f"Gemini quota used up: {escape(str(exc)[:300])}")
+            stopped = "Gemini quota used up; run again later, imported photos are skipped"
+        except click.Abort:
+            stopped = "you quit"
+        except (click.ClickException, httpx.HTTPError) as exc:
+            message = exc.format_message() if isinstance(exc, click.ClickException) else f"network error: {exc}"
+            say("err", escape(message))
+            stopped = "error; run again to carry on"
+            tally.failed += 1
+
+    tally.show(dry_run, stopped)
+    if tally.failed:
         sys.exit(1)
 
 
