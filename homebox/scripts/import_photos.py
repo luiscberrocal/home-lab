@@ -23,8 +23,11 @@ asks "Start import?". For each new photo it then:
 
 1. makes a smaller JPEG (--max-size, --quality), upright, with no EXIF, so
    no GPS position leaves the machine;
-2. asks Google Gemini what is in it: name, description, manufacturer, model,
-   quantity, and tags picked only from the tags that already exist in Homebox;
+2. asks a vision model what is in it: name, description, manufacturer,
+   model, quantity, and tags picked only from the tags that already exist in
+   Homebox. The model is Google Gemini (--provider gemini, the default) or
+   one that runs on your own Ollama server (--provider ollama, see
+   ../ollama), so no photo leaves the network and there is no quota;
 3. shows the proposal and asks to accept, edit or skip it;
 4. creates the item in the location and attaches the small JPEG as its
    primary photo.
@@ -38,12 +41,14 @@ that item instead of creating a second one.
 
 Settings come from the environment or this folder's .env (the environment
 wins): HOMEBOX_URL, HOMEBOX_API_KEY (or HOMEBOX_USERNAME and
-HOMEBOX_PASSWORD), GEMINI_API_KEY, GEMINI_MODEL, HOMEBOX_IMPORT_MAX_SIZE and
-HOMEBOX_IMPORT_QUALITY. Run it with `just import-photos`.
+HOMEBOX_PASSWORD), HOMEBOX_IMPORT_PROVIDER, GEMINI_API_KEY, GEMINI_MODEL,
+OLLAMA_URL, OLLAMA_MODEL, HOMEBOX_IMPORT_MAX_SIZE and HOMEBOX_IMPORT_QUALITY.
+Run it with `just import-photos`.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -60,7 +65,7 @@ from typing import Any
 import click
 import httpx
 from PIL import Image, ImageOps
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from rich import box
 from rich.console import Console
 from rich.markup import escape
@@ -76,6 +81,10 @@ HASH_FIELD = "Photo SHA-256"
 SOURCE_FIELD = "Source photo"
 DEFAULT_MODEL = "gemini-3.5-flash"  # Google retires models: on a 404 the error lists the current ones
 GEMINI_TIMEOUT_MS = 120_000
+PROVIDERS = ("gemini", "ollama")
+DEFAULT_OLLAMA_URL = "http://localhost:11434"
+DEFAULT_OLLAMA_MODEL = "qwen3-vl:8b-instruct"  # 6 GB; qwen3-vl:4b-instruct is faster on a CPU
+OLLAMA_TIMEOUT_S = 600  # a CPU-only host can take minutes per photo, more for the first (model load)
 DESCRIPTION_MAX = 1000
 ZIP_MEMBER_MAX = 200_000_000  # bytes; a bigger "photo" in a zip is skipped
 
@@ -464,8 +473,17 @@ def show_plan(steps: list[Step], sources: tuple[Path, ...], location: str, setti
 
 
 # --------------------------------------------------------------------------
-# Recognition (Gemini)
+# Recognition (Gemini or Ollama)
 # --------------------------------------------------------------------------
+
+
+def recognition_prompt(location: str, tag_names: list[str]) -> str:
+    return (
+        "You are cataloguing a home inventory. Identify the main object in this photo "
+        f"(it is stored in: {location}). Reply in English. Use a manufacturer or model number "
+        "only if you can read it or are certain; never guess. "
+        f"For tags, choose zero or more from exactly this list and nothing else: {tag_names}."
+    )
 
 
 class Proposal(BaseModel):
@@ -482,6 +500,10 @@ class QuotaError(Exception):
 
 
 class Recognizer:
+    """Google Gemini, through the google-genai SDK."""
+
+    brand = "Gemini"
+
     def __init__(self, api_key: str, model: str):
         from google import genai  # imported here so --no-ai needs no key
         from google.genai import types
@@ -503,12 +525,7 @@ class Recognizer:
     def identify(self, jpeg: bytes, location: str, tag_names: list[str]) -> Proposal:
         from google.genai import errors, types
 
-        prompt = (
-            "You are cataloguing a home inventory. Identify the main object in this photo "
-            f"(it is stored in: {location}). Reply in English. Use a manufacturer or model number "
-            "only if you can read it or are certain; never guess. "
-            f"For tags, choose zero or more from exactly this list and nothing else: {tag_names}."
-        )
+        prompt = recognition_prompt(location, tag_names)
         config = types.GenerateContentConfig(
             response_mime_type="application/json", response_schema=Proposal, temperature=0.2
         )
@@ -541,6 +558,80 @@ class Recognizer:
         if isinstance(response.parsed, Proposal):
             return response.parsed
         return Proposal.model_validate_json(response.text or "{}")
+
+
+class OllamaRecognizer:
+    """A vision model on an Ollama server (see ../ollama), through its REST API."""
+
+    brand = "Ollama"
+
+    def __init__(self, url: str, model: str):
+        self.url = url.rstrip("/")
+        self.model = model
+        self.http = httpx.Client(base_url=self.url, timeout=httpx.Timeout(OLLAMA_TIMEOUT_S, connect=10))
+
+    @staticmethod
+    def same_model(a: str, b: str) -> bool:
+        """Ollama names a model with no tag "name:latest"."""
+        def full(name: str) -> str:
+            return name if ":" in name else f"{name}:latest"
+        return full(a) == full(b)
+
+    def pull_hint(self) -> str:
+        return f"pull it on the Ollama host: `just pull {self.model}` in the ollama folder"
+
+    def check(self) -> None:
+        """Fail before the import starts if the server is down or lacks the model."""
+        try:
+            response = self.http.get("/api/tags")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise click.ClickException(
+                f"can't reach Ollama at {self.url} (OLLAMA_URL): {exc}. "
+                "Start it with `just up` in the ollama folder, or use --provider gemini") from None
+        pulled = [m.get("name", "") for m in response.json().get("models", [])]
+        if not any(self.same_model(name, self.model) for name in pulled):
+            raise click.ClickException(
+                f"Ollama has no model {self.model!r}: {self.pull_hint()} "
+                f"(pulled: {', '.join(sorted(pulled)) or 'none'})")
+
+    def identify(self, jpeg: bytes, location: str, tag_names: list[str]) -> Proposal:
+        body = {
+            "model": self.model,
+            "messages": [{
+                "role": "user",
+                "content": recognition_prompt(location, tag_names) + " Answer with the JSON object only.",
+                "images": [base64.b64encode(jpeg).decode()],
+            }],
+            "format": Proposal.model_json_schema(),
+            "stream": False,
+            "options": {"temperature": 0.2},
+        }
+        for attempt in range(2):  # small models now and then break the JSON: ask once more
+            try:
+                response = self.http.post("/api/chat", json=body)
+            except httpx.TimeoutException:
+                raise click.ClickException(
+                    f"Ollama did not answer in {OLLAMA_TIMEOUT_S // 60} minutes; on a CPU-only host "
+                    "try a smaller model (--model qwen3-vl:4b-instruct) or --max-size 1024") from None
+            except httpx.HTTPError as exc:
+                raise click.ClickException(f"lost Ollama at {self.url} (OLLAMA_URL): {exc}") from None
+            if response.status_code == 404:
+                raise click.ClickException(f"Ollama has no model {self.model!r}: {self.pull_hint()}")
+            if response.is_error:
+                try:
+                    detail = response.json().get("error", response.text)
+                except ValueError:
+                    detail = response.text
+                raise click.ClickException(f"Ollama error {response.status_code}: {detail}")
+            content = (response.json().get("message") or {}).get("content") or ""
+            try:
+                return Proposal.model_validate_json(content)
+            except ValidationError:
+                if attempt == 0:
+                    say("warn", "Ollama's answer was not valid JSON, asking again...")
+        raise click.ClickException(f"Ollama's {self.model} gave no usable answer for this photo; "
+                                   "run again, or try another model (--model)")
 
 
 # --------------------------------------------------------------------------
@@ -720,7 +811,8 @@ class Tally:
         console.print(panel(table, "Dry run" if dry_run else "Summary"))
 
 
-def import_photo(step: Step, homebox: Homebox, recognizer: Recognizer | None, review: Review,
+def import_photo(step: Step, homebox: Homebox, recognizer: Recognizer | OllamaRecognizer | None,
+                 review: Review,
                  location: tuple[str, str], resize: tuple[int, int], dry_run: bool, tally: Tally) -> None:
     photo = step.photo
     try:
@@ -741,7 +833,7 @@ def import_photo(step: Step, homebox: Homebox, recognizer: Recognizer | None, re
         return
 
     if recognizer:
-        with console.status("[accent]Asking Gemini what this is...[/accent]"):
+        with console.status(f"[accent]Asking {recognizer.brand} what this is...[/accent]"):
             proposal = recognizer.identify(small, location[0], sorted(review.tag_ids))
     else:
         proposal = Proposal(name=photo.stem.replace("_", " ").replace("-", " "))
@@ -773,19 +865,32 @@ def import_photo(step: Step, homebox: Homebox, recognizer: Recognizer | None, re
               help="Homebox location of the items: its full path ('Garage/Shelf 2') or a unique name. "
                    "Asked for when missing.")
 @click.option("--max-size", type=click.IntRange(min=320), show_default="HOMEBOX_IMPORT_MAX_SIZE or 1600",
-              help="Longer side, in pixels, of the photo uploaded and sent to Gemini.")
+              help="Longer side, in pixels, of the photo uploaded and sent to the model.")
 @click.option("--quality", type=click.IntRange(40, 95), show_default="HOMEBOX_IMPORT_QUALITY or 82",
               help="JPEG quality of that photo.")
-@click.option("--model", show_default=f"GEMINI_MODEL or {DEFAULT_MODEL}", help="Gemini model.")
-@click.option("--no-ai", is_flag=True, help="Don't call Gemini: propose the file name and type the rest.")
+@click.option("--provider", type=click.Choice(PROVIDERS, case_sensitive=False),
+              show_default="HOMEBOX_IMPORT_PROVIDER or gemini",
+              help="Who identifies the photos: Google Gemini, or your Ollama server (OLLAMA_URL).")
+@click.option("--model", show_default=f"GEMINI_MODEL or {DEFAULT_MODEL}; OLLAMA_MODEL or {DEFAULT_OLLAMA_MODEL}",
+              help="Model of the provider.")
+@click.option("--no-ai", is_flag=True, help="Don't call a model: propose the file name and type the rest.")
 @click.option("--dry-run", is_flag=True, help="Show the plan and the proposals; create nothing in Homebox.")
 @click.option("-y", "--yes", is_flag=True, help="Start without asking and accept every proposal.")
 def main(photos: tuple[Path, ...], location: str | None, max_size: int | None, quality: int | None,
-         model: str | None, no_ai: bool, dry_run: bool, yes: bool) -> None:
+         provider: str | None, model: str | None, no_ai: bool, dry_run: bool, yes: bool) -> None:
     """Create one Homebox item per photo in PHOTOS (folders, photos or .zip files).
 
     With no PHOTOS or no --location, asks for them.
     """
+    provider = (provider or setting("HOMEBOX_IMPORT_PROVIDER", "gemini")).strip().lower()
+    if provider not in PROVIDERS:
+        raise click.ClickException(
+            f"HOMEBOX_IMPORT_PROVIDER is {provider!r}; use one of: {', '.join(PROVIDERS)}")
+    brand = OllamaRecognizer.brand if provider == "ollama" else Recognizer.brand
+    if provider == "ollama":
+        model = model or setting("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+    else:
+        model = model or setting("GEMINI_MODEL", DEFAULT_MODEL)
     max_size = max_size or int(setting("HOMEBOX_IMPORT_MAX_SIZE", "1600"))
     quality = quality or int(setting("HOMEBOX_IMPORT_QUALITY", "82"))
     terminal = sys.stdin.isatty()
@@ -803,7 +908,7 @@ def main(photos: tuple[Path, ...], location: str | None, max_size: int | None, q
 
     console.print(panel(
         "[muted]One item per photo, "
-        + ("named by you" if no_ai else "identified by Gemini")
+        + ("named by you" if no_ai else f"identified by {brand}")
         + (", confirmed by you.[/muted]" if not yes else ".[/muted]"),
         "Homebox photo import" + ("  [warn](dry run)[/warn]" if dry_run else ""),
     ))
@@ -830,18 +935,22 @@ def main(photos: tuple[Path, ...], location: str | None, max_size: int | None, q
         raise click.ClickException(f"lost Homebox at {url}: {exc}") from None
     todo = [step for step in steps if step.status in (NEW, RESUME)]
     new = sum(step.status == NEW for step in todo)
-    recognizer = None
-    model = model or setting("GEMINI_MODEL", DEFAULT_MODEL)
-    if new and not no_ai:
+    recognizer: Recognizer | OllamaRecognizer | None = None
+    if new and not no_ai and provider == "ollama":
+        recognizer = OllamaRecognizer(setting("OLLAMA_URL", DEFAULT_OLLAMA_URL), model)
+        recognizer.check()
+    elif new and not no_ai:
         gemini_key = setting("GEMINI_API_KEY")
         if not gemini_key:
             raise click.ClickException(
-                "set GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey), or pass --no-ai")
+                "set GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey), "
+                "or pass --provider ollama or --no-ai")
         recognizer = Recognizer(gemini_key, model)
 
     show_plan(steps, photos, location_path, {
         "Photo size": f"{max_size} px, JPEG quality {quality}, no EXIF",
-        "Recognition": "off (--no-ai)" if no_ai else f"Gemini {model}",
+        "Recognition": "off (--no-ai)" if no_ai else f"{brand} {model}"
+                       + (f" at {setting('OLLAMA_URL', DEFAULT_OLLAMA_URL)}" if provider == "ollama" else ""),
         "Review": "dry run, nothing is written" if dry_run else
                   "accept every proposal (--yes)" if yes else "confirm each item",
     })
@@ -868,7 +977,8 @@ def main(photos: tuple[Path, ...], location: str | None, max_size: int | None, q
                              (max_size, quality), dry_run, tally)
         except QuotaError as exc:
             say("err", f"Gemini quota used up: {escape(str(exc)[:300])}")
-            stopped = "Gemini quota used up; run again later, imported photos are skipped"
+            stopped = ("Gemini quota used up; run again later or with --provider ollama, "
+                       "imported photos are skipped")
         except click.Abort:
             stopped = "you quit"
         except (click.ClickException, httpx.HTTPError) as exc:

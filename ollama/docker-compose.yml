@@ -1,0 +1,35 @@
+# Ollama - runs AI models on this host. Homebox's photo import uses a vision
+# model from it (`just import-photos --provider ollama`), so no photo leaves
+# the network and there is no quota. Docs: https://docs.ollama.com/docker
+services:
+  ollama:
+    # Pinned to an exact release. Pulled models are kept across upgrades.
+    # https://github.com/ollama/ollama/releases
+    image: ollama/ollama:0.40.26
+    container_name: ollama
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Panama}
+      # How long a model stays in memory after its last request (it takes
+      # seconds to minutes to load).
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-15m}
+      # One request and one model at a time: on a CPU, parallel requests
+      # only share the cores, and each loaded model holds its RAM.
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ./data:/root/.ollama   # pulled models (GBs) and the server's private key
+    ports:
+      # Ollama has NO authentication: whoever reaches this port can run,
+      # pull and delete models. Keep it on the LAN (no NPM host, no router
+      # port). Set OLLAMA_BIND=127.0.0.1 in .env if only this host uses it.
+      - "${OLLAMA_BIND:-0.0.0.0}:11434:11434"
+    # NVIDIA GPU (much faster): install the NVIDIA Container Toolkit on the
+    # host, then uncomment. https://docs.ollama.com/docker#nvidia-gpu
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]

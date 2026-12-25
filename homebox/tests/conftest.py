@@ -1,4 +1,4 @@
-"""Fakes for the Homebox scripts' tests: no test reaches Homebox, Google or homebox/data."""
+"""Fakes for the Homebox scripts' tests: no test reaches Homebox, Google, Ollama or homebox/data."""
 
 from __future__ import annotations
 
@@ -159,8 +159,48 @@ def multipart(request: httpx.Request) -> dict[str, bytes]:
             for part in message.iter_parts()}
 
 
+OLLAMA_URL = "http://ollama.test"
+
+
+class FakeOllama:
+    """The two endpoints of Ollama's API the import script uses.
+
+    `answers` are what /api/chat returns in turn: a Proposal (sent as its
+    JSON), a str (sent as the message content as is), an int (an HTTP error
+    with that status) or an exception (raised, like a network failure).
+    """
+
+    def __init__(self) -> None:
+        self.models = ["qwen3-vl:8b-instruct", "gemma3:4b"]
+        self.answers: list[Any] = []
+        self.chats: list[dict[str, Any]] = []
+        self.down = False
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if self.down:
+            raise httpx.ConnectError("connection refused", request=request)
+        if request.method == "GET" and request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": m, "model": m} for m in self.models]})
+        if request.method == "POST" and request.url.path == "/api/chat":
+            body = json.loads(request.content)
+            self.chats.append(body)
+            if body["model"] not in self.models:
+                return httpx.Response(404, json={"error": f"model '{body['model']}' not found"})
+            answer = self.answers.pop(0) if self.answers else import_photos.Proposal(name="Cordless drill")
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, int):
+                return httpx.Response(answer, json={"error": "model runner has unexpectedly stopped"})
+            content = answer if isinstance(answer, str) else answer.model_dump_json()
+            return httpx.Response(200, json={"model": body["model"], "done": True,
+                                             "message": {"role": "assistant", "content": content}})
+        return httpx.Response(404, text="404 page not found")
+
+
 class FakeGemini:
     """Stands in for import_photos.Recognizer: records calls, returns `proposal`."""
+
+    brand = "Gemini"
 
     def __init__(self) -> None:
         self.proposal = import_photos.Proposal(name="Cordless drill")
@@ -197,19 +237,33 @@ class Result:
 def homebox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeHomebox:
     """The fake Homebox, used by every HTTP client the script creates."""
     fake = FakeHomebox()
+    fake.ollama = FakeOllama()
+
+    def route(request: httpx.Request) -> httpx.Response:
+        handler = fake.ollama.handle if request.url.host == "ollama.test" else fake.handle
+        return handler(request)
+
     real_client = httpx.Client
     monkeypatch.setattr(
-        httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(fake.handle), **kwargs)
+        httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(route), **kwargs)
     )
     # Never read the real homebox/.env.
     monkeypatch.setattr(import_photos, "ENV_FILE", tmp_path / "no.env")
     for name in ("HOMEBOX_USERNAME", "HOMEBOX_PASSWORD", "GEMINI_API_KEY", "GEMINI_MODEL",
-                 "HOMEBOX_IMPORT_MAX_SIZE", "HOMEBOX_IMPORT_QUALITY"):
+                 "HOMEBOX_IMPORT_MAX_SIZE", "HOMEBOX_IMPORT_QUALITY", "HOMEBOX_IMPORT_PROVIDER",
+                 "OLLAMA_URL", "OLLAMA_MODEL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOMEBOX_URL", "http://homebox.test")
     monkeypatch.setenv("HOMEBOX_API_KEY", API_KEY)
     monkeypatch.setattr(import_photos.console, "width", 200)
     return fake
+
+
+@pytest.fixture
+def ollama(homebox: FakeHomebox, monkeypatch: pytest.MonkeyPatch) -> FakeOllama:
+    """The fake Ollama server, at OLLAMA_URL."""
+    monkeypatch.setenv("OLLAMA_URL", OLLAMA_URL)
+    return homebox.ollama
 
 
 @pytest.fixture
