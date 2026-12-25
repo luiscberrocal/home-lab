@@ -44,10 +44,12 @@ just init-env                         # not portainer; homarr's and homebox's al
 just test [ip]                        # pihole only; also password, gravity
 just test [pytest args]               # nginx-proxy-manager only: tests of sync_hosts.py
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
+just import-photos DIR -l LOCATION [--dry-run --no-ai --yes]  # homebox only: one item per photo, via Gemini
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
 uv run -q --script vault/backup.py --help                   # smoke-test a vault script without root
 uv run -q --script nginx-proxy-manager/scripts/sync_hosts.py --help
+uv run -q --script homebox/scripts/import_photos.py --help
 ```
 
 - `config -q` needs the component's `.env` where a variable is required:
@@ -185,3 +187,23 @@ Everything shares one host, so check for clashes before publishing a port:
 - Field names come from NPM 2.17's OpenAPI schema (`GET /api/schema` on port
   81). The create/update bodies reject unknown keys (`additionalProperties:
   false`), so check that schema after an NPM upgrade.
+
+## Homebox photo import
+
+- `homebox/scripts/import_photos.py` (PEP 723 `uv` script, runs as the user:
+  it goes through the API, unlike `optimize_photos.py`) reads `HOMEBOX_*` and
+  `GEMINI_*` settings from the environment or `homebox/.env`. The recipe is
+  `[no-cd]`, so photo paths are relative to the caller's folder.
+- Homebox 0.27 calls items and locations "entities" (`/api/v1/entities`,
+  location = `parentId`) and labels "tags". API keys go in
+  `Authorization: Bearer hb_...`.
+- Idempotency: each created item gets a custom text field `Photo SHA-256` with
+  the hash of the *original* file (so resize settings don't matter). Lookup is
+  `GET /entities?q=<hash>&includeArchived=true` (undocumented flag; without it
+  archived items are invisible), then an exact compare of the field. An item
+  with the hash but no photo gets the photo uploaded instead of a duplicate.
+- `POST /entities` silently drops `fields` and `notes`, so the hash is written
+  by a `PUT` right after the create; if that PUT fails the item is deleted.
+- Gemini goes through the `google-genai` SDK with a pydantic response schema;
+  tags it proposes are filtered to Homebox's existing tags. Photos sent and
+  uploaded are re-encoded JPEGs with no EXIF (no GPS).
