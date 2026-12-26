@@ -189,6 +189,13 @@ homebox/data/
 homebox/photo-originals/
 
 # ---------------------------------------------------------------------------
+# Mealie runtime data (PostgreSQL database, recipe images, database dumps)
+# ---------------------------------------------------------------------------
+mealie/data/
+mealie/pgdata/
+mealie/backups/
+
+# ---------------------------------------------------------------------------
 # Ollama runtime data (pulled models and the server's private key)
 # ---------------------------------------------------------------------------
 ollama/data/

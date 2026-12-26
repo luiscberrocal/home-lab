@@ -217,6 +217,34 @@ just up
   `homebox/photo-originals`, and `just optimize-photos --restore` puts them
   back. Add `--strip-gps` to remove the location from the photos it shrinks.
 
+## Recipes and meal planning: Mealie
+
+Mealie stores recipes (it can import them from a URL), meal plans and
+shopping lists, with its data in a PostgreSQL container of its own.
+
+```bash
+cd mealie
+just init-env          # creates .env with a random database password
+just up
+```
+
+- Open `http://<host>:9925` and sign in with the default admin,
+  `changeme@example.com` / `MyPassword`. Change its email and password right
+  away: anyone on the LAN can reach that port. Signup is off
+  (`ALLOW_SIGNUP=false`); add the rest of the household with invitation links
+  from the admin settings.
+- For HTTPS, add a proxy host in NPM (`mealie.home.example.com` → the host's
+  IP, port `9925`) and set `BASE_URL` in `.env` to
+  that address, then `just up` again.
+- `mealie/pgdata` (the database) and `mealie/data` (images) are git-ignored.
+  `just dump-db` writes a compressed SQL dump to `mealie/backups/`; Mealie's
+  own backups (admin settings → Backups) go to `mealie/data/backups`. Take one
+  before bumping the Mealie tag. Postgres reads `POSTGRES_PASSWORD` only on
+  its first start, so keep `.env` with the backups.
+- PostgreSQL is pinned to 17.x, the version Mealie documents. A patch bump
+  (17.12 → 17.13) is only a new tag; a major one (18) needs a dump, an empty
+  `pgdata/` and a restore.
+
 ## Local AI models: Ollama
 
 Ollama runs AI models on the host. Homebox's photo import can use a vision

@@ -1,0 +1,49 @@
+# Mealie recipes. Run from this folder: `just <recipe>`.
+# Standalone, not a root `mod`: a module would not load this folder's .env.
+# `fallback` lets root recipes (just versions, just bump ...) run from here too.
+set dotenv-load
+set fallback := true
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Use this folder's compose file even if COMPOSE_FILE is set in the shell
+export COMPOSE_FILE := "docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Create .env from .env.example with a new POSTGRES_PASSWORD (never overwrites an existing .env)
+init-env:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f .env ]; then
+        echo ".env already exists, left unchanged (Postgres keeps the password it started with)"
+        exit 0
+    fi
+    pw="$(openssl rand -hex 24)"
+    (umask 077 && sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${pw}/" .env.example > .env)
+    echo "Created .env with a new POSTGRES_PASSWORD. Keep a copy with your backups."
+
+# Start Mealie and its database in the background
+up:
+    docker compose up -d
+
+# Stop and remove the containers (data is kept)
+down:
+    docker compose down
+
+# Stop Mealie and its database, then start them again
+restart: down up
+
+# Follow Mealie and PostgreSQL logs
+logs:
+    docker compose logs -f --tail=100
+
+# Dump the database to backups/mealie-<time>.sql.gz (the stack must be running)
+dump-db:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p backups
+    out="backups/mealie-$(date +%Y%m%d-%H%M%S).sql.gz"
+    (umask 077 && docker compose exec -T postgres pg_dump -U mealie -d mealie | gzip > "$out")
+    echo "Wrote $out"

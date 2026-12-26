@@ -37,6 +37,20 @@ pihole-test ip="192.168.68.106":
     @echo "Ad domain (expect 0.0.0.0):"
     @dig +short @{{ip}} doubleclick.net
 
+homarr_dir := "homarr"
+
+# Start Homarr in the background
+homarr-up:
+    docker compose --project-directory {{homarr_dir}} up -d
+
+# Stop and remove the Homarr container (data is kept)
+homarr-down:
+    docker compose --project-directory {{homarr_dir}} down
+
+# Follow Homarr logs
+homarr-logs:
+    docker compose --project-directory {{homarr_dir}} logs -f --tail=100
+
 homebox_dir := "homebox"
 
 # Start Homebox in the background
@@ -50,6 +64,20 @@ homebox-down:
 # Follow Homebox logs
 homebox-logs:
     docker compose --project-directory {{homebox_dir}} logs -f --tail=100
+
+mealie_dir := "mealie"
+
+# Start Mealie and its database in the background
+mealie-up:
+    docker compose --project-directory {{mealie_dir}} up -d
+
+# Stop and remove the Mealie containers (data is kept)
+mealie-down:
+    docker compose --project-directory {{mealie_dir}} down
+
+# Follow Mealie and PostgreSQL logs
+mealie-logs:
+    docker compose --project-directory {{mealie_dir}} logs -f --tail=100
 
 ollama_dir := "ollama"
 
@@ -91,7 +119,7 @@ mod vault
 # Component versions (each folder has its own .bumpversion.toml and VERSION)
 # ---------------------------------------------------------------------------
 
-components := "homebox media-server nginx-proxy-manager ollama pihole portainer rustdesk tailscale vault"
+components := "homarr homebox mealie media-server nginx-proxy-manager ollama pihole portainer rustdesk tailscale vault"
 
 # Show the current version of every component
 versions:

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Configuration for a single-host Docker home lab. Each top-level folder is one
 independent Docker Compose stack ("component"): `nginx-proxy-manager`,
-`pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `ollama` (local AI models), `rustdesk` (RustDesk server),
+`pihole`, `portainer`, `homarr` (dashboard), `homebox` (home inventory), `mealie` (recipes, with PostgreSQL), `ollama` (local AI models), `rustdesk` (RustDesk server),
 `vault` (Vaultwarden) and
 `media-server` (*arr apps + Jellyfin behind a Gluetun VPN). There is no
 application build or linter. The test suites are `nginx-proxy-manager/tests`
@@ -27,6 +27,7 @@ just pihole-up                        # also pihole-down, pihole-logs
 just pihole-test [ip]                 # dig: example.com resolves, doubleclick.net -> 0.0.0.0
 just homarr-up                        # also homarr-down, homarr-logs
 just homebox-up                       # also homebox-down, homebox-logs
+just mealie-up                        # also mealie-down, mealie-logs
 just ollama-up                        # also ollama-down, ollama-logs
 just vault backup [--init --check --no-prune]
 just vault restore [--list --snapshot ID --target DIR --in-place --yes]
@@ -40,13 +41,14 @@ just init-env init-folders            # then edit .env before starting
 just up                               # also down, restart, vpn-logs
 just vpn-ip                           # must show the VPN's IP, not the ISP's
 
-# nginx-proxy-manager, pihole, portainer, homarr, homebox and ollama: same, from their folder
+# nginx-proxy-manager, pihole, portainer, homarr, homebox, mealie and ollama: same, from their folder
 just up                               # also down, restart, logs
-just init-env                         # not portainer; homarr's and homebox's also generate their secret
+just init-env                         # not portainer; homarr's, homebox's and mealie's also generate their secret
 just test [ip]                        # pihole only; also password, gravity
 just test [pytest args]               # nginx-proxy-manager and homebox: tests of their scripts
 just sync-hosts [--check --dry-run --import --import-all --prune --yes]  # nginx-proxy-manager only: proxy hosts from proxy-hosts.yaml
 just import-photos [DIR|ZIP|PHOTO...] [-l LOCATION --provider gemini|ollama --dry-run --no-ai --yes]  # homebox only: one item per photo; asks what's missing
+just dump-db                          # mealie only: pg_dump to backups/
 just pull [MODEL]                     # ollama only: download a model (default: the import's vision model); also models, rm
 
 docker compose --project-directory <component> config -q   # validate a compose file after editing
@@ -57,12 +59,13 @@ uv run -q --script homebox/scripts/import_photos.py --help
 
 - `config -q` needs the component's `.env` where a variable is required:
   pihole fails without `PIHOLE_HOST_IP`, homarr without
-  `SECRET_ENCRYPTION_KEY` and homebox without `HBOX_AUTH_API_KEY_PEPPER`; the others only warn.
+  `SECRET_ENCRYPTION_KEY`, homebox without `HBOX_AUTH_API_KEY_PEPPER` and mealie
+  without `POSTGRES_PASSWORD`; the others only warn.
 - A `COMPOSE_FILE` exported in the shell overrides each folder's
   `docker-compose.yml` (error: `compose file "local.yml" set by COMPOSE_FILE
   ... no such file`). Prefix compose and `just` commands with
   `env -u COMPOSE_FILE` when that happens. The nginx-proxy-manager, pihole,
-  portainer, homarr, homebox and ollama justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
+  portainer, homarr, homebox, mealie and ollama justfiles `export COMPOSE_FILE := "docker-compose.yml"`,
   so their own recipes are immune; the root recipes and media-server are not.
 - Run the vault recipes **without** `sudo`; they call `sudo env "PATH=$PATH"`
   themselves so root finds `uv` and `restic`. `sudo just ...` fails.
@@ -73,10 +76,12 @@ uv run -q --script homebox/scripts/import_photos.py --help
   `.env.example` (copied to a git-ignored `.env`), its own `VERSION` and
   `.bumpversion.toml`, and bind-mounted runtime data inside the folder
   (`data/`, `letsencrypt/`, `etc-pihole/`, `vw-data/`, `portainer_data/`,
-  `arr/`; homarr mounts `data/` at `/appdata`, homebox at `/data`). That data is git-ignored in
+  `arr/`; homarr mounts `data/` at `/appdata`, homebox at `/data`, mealie
+  `data/` at `/app/data` and `pgdata/` for its PostgreSQL). That data is git-ignored in
   its own `.gitignore` section; a new stack needs one too, because these
   folders hold databases and private keys.
-- The root `justfile` drives NPM, Pi-hole, Homarr and Homebox with
+- The root `justfile` drives NPM, Pi-hole, Homarr, Homebox, Mealie, Ollama
+  and Tailscale with
   `docker compose --project-directory <dir>`, loads `vault/justfile` as a
   module (`mod vault`, recipes run inside `vault/`), and lists components in
   `components := ...`. Add a new component to that list so `versions` sees it.
@@ -84,7 +89,7 @@ uv run -q --script homebox/scripts/import_photos.py --help
   Except vault's, they are standalone, not root `mod`s: a module does not
   load its own folder's `.env`, and media-server's `ARR_ROOT` and pihole's
   `test` default (`PIHOLE_HOST_IP`) need it. The nginx-proxy-manager,
-  pihole, portainer, homarr, homebox and ollama ones set `fallback := true`, so root recipes
+  pihole, portainer, homarr, homebox, mealie and ollama ones set `fallback := true`, so root recipes
   (`versions`, `bump`, `pihole-test`...) still resolve from inside them.
 
 ## Versioning and releases
@@ -107,6 +112,7 @@ Everything shares one host, so check for clashes before publishing a port:
 | portainer | 9443 |
 | homarr | 7575 (web UI) |
 | homebox | 3100 (web UI) |
+| mealie | 9925 (web UI; its PostgreSQL publishes no port) |
 | ollama | `${OLLAMA_BIND}:11434` (API, no auth: LAN only, no NPM host) |
 | rustdesk (host network) | 21115-21119 tcp, 21116/udp |
 | vault | 1776 |
@@ -141,7 +147,8 @@ Everything shares one host, so check for clashes before publishing a port:
   When bumping a tag, also update the "Image versions" table and the pinned
   date in `media-server/README.md`. Homarr is also pinned to an exact
   `vX.Y.Z` (it migrates its database in place on upgrade, with no rollback),
-  and so is Homebox (`X.Y.Z`, no `v` in the image tag), and Ollama
+  and so is Homebox (`X.Y.Z`, no `v` in the image tag), Mealie (`vX.Y.Z`)
+  with its `postgres:17.Z` (a major Postgres bump needs dump/restore), and Ollama
   (`X.Y.Z`, never an `-rc` or `-rocm` tag; models in `data/` survive upgrades).
   The other stacks currently use `latest`/`lts`.
 

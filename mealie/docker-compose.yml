@@ -1,0 +1,61 @@
+# Mealie - recipe manager and meal planner, with a PostgreSQL database.
+# Docs: https://mealie.io/documentation/getting-started/installation/postgres/
+services:
+  mealie:
+    # Pinned to an exact release: Mealie migrates its database in place on
+    # upgrade. Back up and read the release notes before bumping:
+    # https://github.com/mealie-recipes/mealie/releases
+    image: ghcr.io/mealie-recipes/mealie:v3.33.0
+    container_name: mealie
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1000M
+    environment:
+      TZ: ${TZ:-America/Panama}
+      # Owner of the files Mealie writes to data/
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # Set to true in .env only while people need to create accounts.
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      # Address used in links, emails and invitations, e.g. the NPM name.
+      BASE_URL: ${BASE_URL:-http://localhost:9925}
+      DB_ENGINE: postgres
+      POSTGRES_SERVER: postgres   # the service below, on the compose network
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: mealie
+      POSTGRES_USER: mealie
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./data:/app/data   # recipe images, Mealie's own backups and logs
+    ports:
+      - "9925:9000"   # Web UI
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    # Pinned to an exact patch of the major version Mealie documents. A new
+    # major (18, 19...) cannot read this data directory: it needs a dump and
+    # restore, not just a new tag. https://hub.docker.com/_/postgres
+    image: postgres:17.12
+    container_name: mealie-postgres
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Panama}
+      POSTGRES_DB: mealie
+      POSTGRES_USER: mealie
+      PGUSER: mealie   # default user for pg_isready and psql in the container
+      # Only applied when pgdata/ is empty (first start). Changing it later
+      # needs ALTER USER in psql as well.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data   # the database
+    # No ports: only Mealie reaches it, over the compose network.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-d", "mealie"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
