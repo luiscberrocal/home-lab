@@ -217,6 +217,68 @@ just up
   `homebox/photo-originals`, and `just optimize-photos --restore` puts them
   back. Add `--strip-gps` to remove the location from the photos it shrinks.
 
+## Recipes and meal planning: Mealie
+
+Mealie stores recipes (it can import them from a URL), meal plans and
+shopping lists, with its data in a PostgreSQL container of its own.
+
+```bash
+cd mealie
+just init-env          # creates .env with a random database password
+just up
+```
+
+- Open `http://<host>:9925` and sign in with the default admin,
+  `changeme@example.com` / `MyPassword`. Change its email and password right
+  away: anyone on the LAN can reach that port. Signup is off
+  (`ALLOW_SIGNUP=false`); add the rest of the household with invitation links
+  from the admin settings.
+- For HTTPS, add a proxy host in NPM (`mealie.home.example.com` → the host's
+  IP, port `9925`) and set `BASE_URL` in `.env` to
+  that address, then `just up` again.
+- `mealie/pgdata` (the database) and `mealie/data` (images) are git-ignored.
+  `just dump-db` writes a compressed SQL dump to `mealie/backups/`; Mealie's
+  own backups (admin settings → Backups) go to `mealie/data/backups`. Take one
+  before bumping the Mealie tag. Postgres reads `POSTGRES_PASSWORD` only on
+  its first start, so keep `.env` with the backups.
+- PostgreSQL is pinned to 17.x, the version Mealie documents. A patch bump
+  (17.12 → 17.13) is only a new tag; a major one (18) needs a dump, an empty
+  `pgdata/` and a restore.
+
+## Local AI models: Ollama
+
+Ollama runs AI models on the host. Homebox's photo import can use a vision
+model from it instead of Google Gemini: no quota, and no photo leaves the
+network. It is much slower without a GPU.
+
+```bash
+cd ollama
+just init-env          # creates .env; OLLAMA_BIND picks who can reach the API
+just up
+just pull              # the import's vision model, qwen3-vl:8b-instruct (about 6 GB)
+```
+
+Then, from `homebox/`:
+
+```bash
+just import-photos ~/Pictures/garage -l Garage --provider ollama
+```
+
+or set `HOMEBOX_IMPORT_PROVIDER=ollama` in `homebox/.env`. When the import runs
+on another machine, set `OLLAMA_URL=http://<host>:11434` there.
+
+- The API on port 11434 has **no authentication**: anyone who reaches it can
+  run, pull and delete models. Keep it on the LAN, with no NPM proxy host and
+  no router port; set `OLLAMA_BIND=127.0.0.1` if only the host uses it.
+- The 8b model needs about 8 GB of free RAM. On a smaller or CPU-only host use
+  `qwen3-vl:4b-instruct` (about 3 GB): `just pull qwen3-vl:4b-instruct` and set
+  `OLLAMA_MODEL` in `homebox/.env` (or pass `--model`). A smaller `--max-size`
+  (e.g. 1024) also speeds it up.
+- For an NVIDIA GPU, install the NVIDIA Container Toolkit and uncomment the
+  `deploy:` block in `ollama/docker-compose.yml`.
+- `just models` lists the pulled and loaded models, `just rm MODEL` deletes
+  one. `ollama/data` holds the models and is git-ignored.
+
 ## Copying folders to the NAS
 
 `nas-copy/copy_to_nas.py` copies a folder from a Mac to a mounted NAS share,

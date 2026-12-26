@@ -39,7 +39,19 @@ restart: down up
 logs:
     docker compose logs -f --tail=100
 
+# Run the scripts' tests; they use a fake Homebox, Gemini, Ollama and data folder, never the real ones (extra args go to pytest)
+[positional-arguments]
+test *args:
+    uv run -q --no-project --with pytest --with-requirements scripts/import_photos.py --with-requirements scripts/optimize_photos.py python -m pytest tests "$@"
+
 # Run without sudo: the recipe calls sudo itself and keeps your PATH so root finds uv.
 # Shrink stored photos as root, keeping the originals (flags: --dry-run, --max-size N, --quality N, --strip-gps, --restore, --yes)
 optimize-photos *flags:
     sudo env "PATH=$PATH" uv run -q --script scripts/optimize_photos.py {{flags}}
+
+# Paths are relative to where you run just (no-cd), e.g. `just import-photos ~/Pictures/garage -l Garage`.
+# Create one item per photo (folders, photos or .zip files) in a location, identified by Gemini or Ollama; with no args it asks (flags: -l LOCATION, --provider gemini|ollama, --model M, --dry-run, --no-ai, --max-size N, --quality N, --yes)
+[no-cd]
+[positional-arguments]
+import-photos *args:
+    uv run -q --script "{{justfile_directory()}}/scripts/import_photos.py" "$@"
